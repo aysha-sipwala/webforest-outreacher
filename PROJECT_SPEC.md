@@ -5,7 +5,7 @@
 **Companion file:** `AGENT_PERSONAS.md` (persona prompts for every AI session).
 **Purpose of this document:** This is the single source of truth for every AI agent (Architect, Coder, Reviewer, Tester) working on this project. Any Claude Code / Codex / Windsurf session should read this file in full before writing or reviewing any code. If a task isn't described here, stop and ask rather than assume.
 
-> **Naming rule:** No product name has been chosen. Do not invent one. Use the constant `APP_NAME = "[APP_NAME]"` in `frontend/lib/constants.ts` (and `APP_NAME` in the backend `.env` for logs) everywhere a name would appear (page title, header, logs). Reviewers grep every diff for hardcoded name-like strings. Changing it later must be a one-line edit.
+> **Naming rule:** No product name has been chosen. Do not invent one. Use the constant `APP_NAME = "[APP_NAME]"` in `frontend/lib/constants.ts` (and `APP_NAME` in the backend `.env` for logs) everywhere a name would appear (page title, header, logs). Reviewers grep every diff for hardcoded name-like strings. Changing it later must be a one-line edit. "Webforest" is Aysha's business identity, not a product name: it may appear only in the seed template, `email_assets/` and `SENDER_NAME`.
 
 ---
 
@@ -25,8 +25,8 @@ These apply to every feature, every agent, every ticket:
 2. **Never fabricate contacts.** A person's name or role is only shown as "found" if it appears on the site or in a search result we stored. Guessed emails are always labelled as guesses.
 3. **Human approval before every send.** The system never sends an email automatically. Every send needs an explicit click on a review screen showing the final rendered email and recipient. No "send all" bulk button in v1.
 4. **Hard daily send cap, enforced in code.** Default 40/day, matching the current Apps Script `DAILY_LIMIT` (configurable). The send route refuses once the cap is hit, regardless of what the UI does.
-5. **Never email the same domain twice** (v1 has no follow-ups). Never email anyone on the suppression list (unsubscribed / bounced / manually blocked).
-6. **Every email must contain an opt-out line** (e.g. "Reply 'no thanks' and I won't contact you again") and Aysha's real name and business identity. The send route rejects a template missing the opt-out placeholder/text.
+5. **Never email the same domain twice** (v1 has no follow-ups; for free email providers, the same address, Section 15). Never email anyone on the suppression list (unsubscribed / bounced / manually blocked).
+6. **Every email must contain an opt-out line** (e.g. "Reply 'no thanks' and I won't contact you again") and Aysha's real name and business identity. A template without `{signature}` and `{opt_out}` is rejected on save, and the backend appends both to every email, so editing the body can't remove them.
 7. **Polite crawling.** Respect `robots.txt`, cap at ~15 pages per site, at least 1 second between requests to the same site, identify with a clear User-Agent. No login walls, no form submissions, no captcha bypassing.
 8. **No LinkedIn scraping.** LinkedIn may appear only as a link in Google/TinyFish *search results*. The tool never fetches linkedin.com pages directly.
 9. **Free-only stack for v1.** No paid email-finder APIs (Hunter, Apollo, etc.), no paid LLM calls, no TinyFish Agent/Browser (they bill the wallet). See Section 6.
@@ -44,9 +44,12 @@ These apply to every feature, every agent, every ticket:
 - **Email finder, free methods only** (Section 13), each result labelled Verified / Likely / Guess / Generic.
 - **Templates:** Aysha stores one or more email templates with placeholders (Section 14). She picks one per send.
 - **Review screen** (Next.js, Section 18a): findings (with checkboxes to choose which ones go in the email), contact, email + confidence, editable rendered subject and body, screenshot.
-- **Send via Gmail API** (OAuth, personal Gmail), with the daily cap and random delay rules (Section 15).
-- **History page:** every audited site, status (audited / skipped / sent / bounced / replied, updated manually), date.
+- **Send via Gmail API** (OAuth, personal Gmail), with the daily cap and minimum-gap rules (Section 15).
+- **History page:** every audited site, status (audited / skipped / sent / bounced / replied / not interested), date.
 - **Suppression list:** add an email or domain manually; checked before every send.
+- **CSV history import** from the old Apps Script sheets, so no earlier prospect is emailed again (Section 15b). It only records history; it never audits or sends.
+- **Opt-out reply check:** "no" replies are detected and suppressed automatically (Section 15a).
+- **Delete this contact:** removes a person's contact details and keeps them suppressed (Section 15c).
 - **Event log table** for key events (audit started/finished/failed, email sent, send failed).
 - **Evaluation set:** 15–20 real-world test sites with expected results stored in the repo (Section 19).
 
@@ -82,7 +85,7 @@ These apply to every feature, every agent, every ticket:
 - TinyFish Search and Fetch: **$0** per call, and they work even at a $0 wallet balance. Agent ($0.016/step) and Browser ($0.002/min) are **not used**.
 - Expected volume: 50 sites/day × ~15 pages ≈ 750 fetches/day, plus ~2–3 searches per site.
 - ✅ **Limits confirmed from Aysha's TinyFish dashboard (Hobby tier, 2026-12-07):** Search **30/min, free**; Fetch **150 URLs/min, free**; Agent 2 at once, $0.016/step (**not used**). The dashboard shows only per-minute limits, no daily cap. One site (about 15 pages + 2 searches) is far under these, so v1 needs no throttling beyond the polite per-site crawl delay. If TinyFish returns a rate-limit error (429), wait and retry once, then fall back to httpx.
-- **TinyEnrich (company profile from a name or domain) is listed as free on both tiers.** Evaluate it in Ticket 4 as an extra source for company name / founder / company details. Only use it if its output includes a source we can store (Section 3, rule 2).
+- **TinyEnrich (company profile from a name or domain) is listed as free on both tiers.** Evaluate it in ticket B4 as an extra source for company name / founder / company details. Only use it if its output includes a source we can store (Section 3, rule 2).
 - Wallet balance ($11.71) is kept for later. Builder tier is not needed for v1.
 - PageSpeed Insights: free with an API key.
 - Gmail API: free.
@@ -98,8 +101,11 @@ DAILY_SEND_CAP=40
 MIN_SECONDS_BETWEEN_SENDS=20
 SMTP_VERIFY_ENABLED=false
 APP_NAME=[APP_NAME]
+DEFAULT_REGION=uae
+SENDER_NAME="Aysha | Webforest"
 ```
-`.gitignore` must include `.env`, `secrets/`, and `data/`.
+The file is `backend/.env`; relative paths resolve against `backend/`. The frontend has `frontend/.env.local` with only `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000`.
+`.gitignore` must include `.env`, `.env.local`, `secrets/`, and `data/`.
 
 ## 7. User flow
 
@@ -122,9 +128,9 @@ APP_NAME=[APP_NAME]
    - Screenshot (desktop + mobile)
    - Decision-step warnings (Section 16)
      ↓  click "Send"  → confirm dialog showing recipient + subject
-POST /emails/{draft_id}/send → Gmail API → log → History
+POST /drafts/{id}/send → Gmail API → log → History
 ```
-"Skip" button on the review screen marks the site as skipped (still deduplicated).
+"Skip" button on the review screen marks the site as skipped. Entering that domain again opens the existing audit, which offers "Re-run audit".
 
 ## 8. Data model (SQLite)
 
@@ -134,36 +140,38 @@ All IDs are UUID4 strings generated in Python. All timestamps are UTC ISO string
 - `id` (pk)
 - `input_url` (text): what Aysha typed
 - `domain` (text, indexed): normalised, e.g. `example.com` (no `www.`)
-- `final_url` (text): after redirects
-- `region` (enum: `uae`, `ch`, `other`; default from settings, changeable per audit): drives the country profile (Section 22a)
-- `status` (enum: `queued`, `crawling`, `analyzing`, `finding_contact`, `completed`, `failed`)
+- `final_url` (text, nullable): after redirects
+- `region` (text: a region code from `regions.yaml`, currently `uae`, `ch`, `other`; default `DEFAULT_REGION`): drives the country profile (Section 22a). Fixed once the audit is created.
+- `company_name` (text, nullable): from Section 12's company-name logic
+- `default_outcome` (text, nullable): the `{outcome}` phrase picked during the audit (Section 14.2)
+- `status` (enum: `queued`, `crawling`, `analyzing`, `finding_contact`, `completed`, `failed`; default `queued`)
 - `error` (text, nullable)
-- `pages_crawled` (int)
-- `pagespeed_mobile` (int, nullable), `pagespeed_desktop` (int, nullable)
+- `pages_crawled` (int, default 0)
+- `pagespeed_mobile` (int, nullable), `pagespeed_desktop` (int, nullable): null on a completed audit means "not measured"
 - `screenshot_desktop_path`, `screenshot_mobile_path` (text, nullable)
 - `outreach_status` (enum: `new`, `skipped`, `sent`, `bounced`, `replied`, `not_interested`)
 - `created_at`, `updated_at`
 
 ### `pages`
-- `id`, `audit_id` (fk), `url`, `http_status`, `title`, `meta_description`, `h1_count`, `word_count`, `fetched_via` (`tinyfish`|`httpx`), `raw_html_path` (stored on disk, not in DB), `created_at`
+- `id`, `audit_id` (fk), `url`, `http_status` (nullable), `title` (nullable), `meta_description` (nullable), `h1_count` (nullable), `word_count` (nullable), `fetched_via` (`tinyfish`|`httpx`), `blocked` (bool, default false), `raw_html_path` (nullable; the HTML is stored on disk, not in DB), `created_at`
 
 ### `findings`
 - `id`, `audit_id` (fk)
 - `category` (enum: `design`, `seo`)
-- `code` (text): stable machine code, e.g. `SEO_MISSING_TITLE`, `DESIGN_NOT_MOBILE_FRIENDLY` (full list in Sections 10–11)
+- `code` (text): stable machine code, e.g. `SEO_MISSING_TITLE`, `DESIGN_NO_VIEWPORT` (full list in Sections 10–11)
 - `severity` (enum: `high`, `medium`, `low`)
 - `page_url` (text): where it was found
 - `evidence` (text): the measured fact, e.g. `"Mobile PageSpeed score: 34/100"`
 - `email_label` (text): short bold label for the bullet, from a fixed per-code template, e.g. `"Slow on mobile"`
-- `email_detail` (text): one sentence after the label, e.g. `"Your homepage scores 34/100 on Google's mobile speed test."` (see Section 14.1)
+- `email_detail` (text): one sentence after the label, e.g. `"Scores 34/100 on mobile; a faster page keeps visitors."` (see Section 14.1)
 - `created_at`
 
 ### `contacts`
 - `id`, `audit_id` (fk)
 - `full_name` (nullable), `first_name` (nullable), `role` (nullable)
 - `source_type` (enum: `site_page`, `schema_jsonld`, `search_result`, `manual`)
-- `source_url` (text): the page/search result it came from
-- `source_snippet` (text): the exact text the name/role was found in
+- `source_url` (text, nullable only when `source_type=manual`): the page/search result it came from
+- `source_snippet` (text, nullable only when `source_type=manual`): the exact text the name/role was found in
 - `rank` (int): 1 = best candidate
 - `created_at`
 
@@ -177,13 +185,13 @@ All IDs are UUID4 strings generated in Python. All timestamps are UTC ISO string
 - `created_at`
 
 ### `templates`
-- `id`, `name`, `subject` (text with placeholders), `body` (text with placeholders), `is_default` (bool), `created_at`, `updated_at`
+- `id`, `name`, `subject` (text with placeholders), `body` (text with placeholders), `is_default` (bool, default false), `created_at`, `updated_at`
 
 ### `drafts`
-- `id`, `audit_id` (fk), `template_id` (fk), `contact_id` (nullable), `to_email`
+- `id`, `audit_id` (fk), `template_id` (fk, nullable: set null if the template is deleted), `contact_id` (fk, nullable), `to_email` (must match an `email_candidates` row for this audit when the draft is created and sent)
 - `selected_finding_ids` (JSON array)
-- `rendered_subject`, `rendered_body` (final text after Aysha's edits)
-- `status` (enum: `draft`, `sent`, `failed`)
+- `rendered_subject`, `rendered_body`: final text after Aysha's edits. `rendered_body` is plain text for everything above the signature: blank line = new paragraph, a line `- Label: detail` = bullet. The backend builds the HTML and plain-text parts from it and appends signature and opt-out.
+- `status` (enum: `draft`, `sent`, `failed`; default `draft`)
 - `gmail_message_id` (nullable), `error` (nullable)
 - `created_at`, `sent_at` (nullable)
 
@@ -191,29 +199,49 @@ All IDs are UUID4 strings generated in Python. All timestamps are UTC ISO string
 - `id`, `value` (email or domain, lowercase), `type` (`email`|`domain`), `reason` (`unsubscribed`, `bounced`, `manual`), `created_at`
 
 ### `event_log`
-- `id`, `audit_id` (nullable), `draft_id` (nullable), `event_type` (e.g. `audit_started`, `audit_failed`, `email_sent`, `send_blocked_cap`, `send_failed`), `detail` (JSON, nullable), `created_at`
+- `id`, `audit_id` (nullable), `draft_id` (nullable), `event_type` (enum: `audit_started`, `audit_completed`, `audit_failed`, `fetch_fallback`, `email_sent`, `send_blocked`, `send_blocked_cap`, `send_failed`, `opt_out_detected`, `opt_out_check_failed`, `history_imported`, `contact_deleted`), `detail` (JSON, nullable), `created_at`
+
+### `prior_contacts` (imported from the Apps Script, Section 15b)
+- `id`, `email` (lowercase), `domain` (nullable, indexed: the website domain, Section 15b), `company_name` (nullable), `status_text`, `sent_at` (nullable), `created_at`. Unique on (`email`, `domain`), with a null domain counting as one value.
+
+### `replies`
+- `id`, `gmail_message_id` (unique), `gmail_thread_id`, `from_email`, `audit_id` (fk, nullable), `classification` (enum: `opt_out`, `needs_review`), `received_at`, `resolved_at` (nullable), `created_at`. No message text is stored.
+
+### `app_state`
+- `key` (pk, text; the one exception to UUID ids), `value`, `updated_at`. Holds `last_optout_check_at` (last successful check).
 
 ## 9. API routes
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/stats/today` | Today's send count and cap (`12 / 40`), shown on the frontend home page |
-| POST | `/audits` | Body `{url, region?}` (region defaults to the setting). Normalise and validate the URL; reject if the domain was already **sent** to or is suppressed (return the existing audit link instead). Creates the audit and starts the background job. |
-| GET | `/audits/{id}` | Status + all results (JSON for polling, HTML for the review page) |
-| POST | `/audits/{id}/rerun` | Re-run a failed audit |
-| POST | `/audits/{id}/skip` | Mark as skipped |
-| PATCH | `/audits/{id}/contact` | Manually edit or override name/role/email (saved with `source_type=manual`) |
-| POST | `/drafts` | Body `{audit_id, template_id, contact_id, to_email, selected_finding_ids}` → renders the template and returns the draft |
-| PATCH | `/drafts/{id}` | Save Aysha's edits to subject/body |
-| POST | `/drafts/{id}/send` | Runs **all** pre-send checks (Section 15) and sends via Gmail. Requires body `{confirm: true}`. |
-| GET | `/history` | List of audits with domain, contact, outreach status, date |
-| POST | `/opt-outs/check` | Run the opt-out reply check (Section 15a) now. It also runs automatically when the app starts and before every send. |
+| GET | `/health` | `{status, gmail_connected, last_optout_check_at}` |
+| GET | `/settings` | Read-only: `{daily_send_cap, min_seconds_between_sends, sender_name, default_region, regions: [{code, name}], signature_preview_html}` |
+| GET | `/stats/today` | `{sent_last_24h, daily_send_cap}` (rolling 24h, not calendar day) |
+| POST | `/audits` | Body `{url, region?}`. Normalise and validate the URL (domain = lowercase host without `www.`). If the domain was already contacted (sent draft or `prior_contacts`) or is suppressed, return 409 with the reason and `audit_id` (null if none). If the latest audit for the domain was skipped, create nothing and return 200 `{audit_id, existing: true}`; the frontend opens it. Otherwise create the audit, start the background job and return 201 `{audit_id, existing: false}`. |
+| GET | `/audits/{id}` | JSON: audit, findings (with `title`, `problem`, `solution` from config), contacts, email_candidates, `readiness` (Section 16), `region_info` (local time, outside-window flag, compliance notes, sensitive-industry flag), `latest_draft_id` |
+| GET | `/audits/{id}/screenshot/{variant}` | The image; `variant` = `desktop` or `mobile` |
+| POST | `/audits/{id}/rerun` | "Re-run audit", for a `failed` or `skipped` audit. Replaces its pages, findings, contacts, email candidates, screenshots and unsent drafts, and resets `outreach_status` to `new`. 409 if the audit is running, or the domain was contacted or is suppressed. |
+| POST | `/audits/{id}/skip` | Set `outreach_status=skipped`. Refused if already sent. |
+| PATCH | `/audits/{id}/contact` | Body `{contact_id?, full_name?, first_name?, role?, email?}`. A new or changed contact is saved with `source_type=manual`. A new email is saved as `method=manual`, `confidence=likely`; an address that is already a candidate keeps its confidence. |
+| DELETE | `/audits/{id}/contact` | "Delete this contact" (Section 15c) |
+| PATCH | `/audits/{id}/outreach-status` | Manual update: `replied`, `bounced`, `not_interested`. `bounced` suppresses the recipient address only (reason `bounced`); `not_interested` applies the opt-out suppression rule (Section 15). |
+| POST | `/drafts` | Body `{audit_id, template_id, contact_id, to_email, selected_finding_ids}` (2–3 findings; `contact_id` may be null) → returns the draft with `preview_html`, `preview_text`, `required_acknowledgements`. Changing recipient, template or findings creates a new draft. |
+| GET | `/drafts/{id}` | The same draft response |
+| PATCH | `/drafts/{id}` | Body `{rendered_subject?, rendered_body?}` → returns the updated draft |
+| POST | `/drafts/{id}/send` | Body `{confirm, acknowledge_guess?, acknowledge_compliance?}`. Runs **all** pre-send checks (Section 15) and sends via Gmail. |
+| GET | `/history` | `{audits: [...], replies_to_review: [...]}`; audits carry domain, region, contact, status, outreach status, date |
+| POST | `/replies/{id}/resolve` | Body `{outcome: "replied" \| "not_interested"}`. `not_interested` applies the opt-out suppression rule (Section 15). |
+| POST | `/opt-outs/check` | Run the opt-out reply check (Section 15a) now. It also runs when the app starts and before every send. |
 | POST | `/import/history` | Upload a CSV export of the old Apps Script Google Sheet (Section 15b) |
-| PATCH | `/audits/{id}/outreach-status` | Manual status update (replied, bounced, etc.). Marking `bounced` or `not_interested` auto-adds a suppression entry. |
-| GET/POST/PUT/DELETE | `/templates` | Template CRUD |
-| GET/POST/DELETE | `/suppression` | Suppression list |
+| GET/POST | `/templates` | List and create |
+| PUT/DELETE | `/templates/{id}` | Update and delete. The default template can't be deleted. |
+| GET/POST | `/suppression` | List and add |
+| DELETE | `/suppression/{id}` | Only entries with reason `manual`; others return 409 |
 | GET | `/auth/google/start`, `/auth/google/callback` | Gmail OAuth (one-time connect, and reconnect when the token expires) |
-| GET | `/health` | Simple OK, plus whether Gmail is connected |
+
+**Errors:** every non-2xx response is `{"error": {"code": "...", "message": "...", ...}}`. `acknowledge_guess` is required when the recipient's `confidence=guess` or `method=generic_fallback`.
+
+**`required_acknowledgements`** lists which of `acknowledge_guess` and `acknowledge_compliance` this draft needs, so the frontend never works it out itself.
 
 ## 10. Design audit: checks (rule-based)
 
@@ -235,7 +263,7 @@ Each check produces a finding with a fixed `code`, `severity`, `evidence`, and `
 | `DESIGN_OUTDATED_TECH` | jQuery < 3, Flash/`<object>`, layout `<table>`s, `<marquee>`, `<font>` tags | low |
 | `DESIGN_NO_FAVICON` | No favicon | low |
 | `DESIGN_SMALL_TAP_TARGETS` | PSI "tap targets not sized appropriately" fails | low |
-| `DESIGN_FREE_EMAIL_ON_SITE` | Site lists a free email (gmail.com, yahoo.com, hotmail.com, outlook.com, rediffmail.com) as its contact. Label: "Gmail address on a business site" | medium |
+| `DESIGN_FREE_EMAIL_ON_SITE` | Site lists a free email (gmail.com, yahoo.com, hotmail.com, outlook.com, rediffmail.com) as its contact. Label: "{provider} address on a business site" (Gmail, Yahoo, etc., as found) | medium |
 | `DESIGN_NO_CTA_ABOVE_FOLD` | No visible button/link with contact/book/call/quote words in the first ~800px of the mobile screenshot (DOM-position heuristic via Playwright) | low |
 
 **Not in v1:** subjective "looks outdated" judgments. These need an AI vision model (paid). Planned later as an optional flag (Section 21).
@@ -298,9 +326,9 @@ In order, collecting all candidates:
    - Ignore image-file false positives (`logo@2x.png`) and third-party addresses (wix, sentry, example.com).
 2. **Pattern guess** for the top contact (`confidence = guess`), only if the domain has MX records:
    - Patterns: `first@`, `first.last@`, `firstlast@`, `flast@`, `f.last@`, `last@`.
-   - If the site shows any personal-looking email for *another* person (e.g. `rahul.mehta@`), infer the company's pattern from it and rank that pattern first (`confidence = likely`).
+   - If the site shows any personal-looking email for *another* person (e.g. `rahul.mehta@`), infer the company's pattern from it and rank that pattern first (still `confidence = guess`).
 3. **Optional SMTP mailbox check**: **off by default** (`SMTP_VERIFY_ENABLED=false`). Many Indian ISPs block outbound port 25, and many domains are catch-all (accept every address). If it's enabled and works, a passing non-catch-all result upgrades a guess to `verified`. Detect catch-all by testing a random nonsense address first.
-4. **Generic fallback** (`confidence = generic`): `info@`, `contact@`, `hello@`, `admin@`, `sales@`, or one found on the site.
+4. **Generic inboxes** (`confidence = generic`): `info@`, `contact@`, `hello@`, `admin@`, `sales@`, `office@`, `kontakt@`. A role inbox is always `generic`, even when found on the site (`method = found_on_site`). One constructed without being seen is `method = generic_fallback` and needs `acknowledge_guess`.
 5. **MX check on every candidate's domain.** No MX record means the address is discarded.
 
 **Expected hit rate (set expectations honestly):** a correct personal email for roughly 40–60% of small-business sites; the rest fall back to a generic inbox. This is the weakest part of v1 by design (free-only).
@@ -342,7 +370,7 @@ Best regards,
 - **Dental and skin on one page:** The title mixes implants, Botox and laser hair removal.
 - **Keywords tag is long:** Google ignores it; real content depth is the gap.
 
-So every finding code needs **two** fixed phrase templates instead of one `email_phrase`: a short `email_label` (2–6 words) and an `email_detail` (one sentence, ≤ 15 words, giving the **problem + the fix or benefit**, e.g. "A branded email would build trust."). The review screen also shows each finding's full problem, evidence and suggested solution for Aysha's own reference, even though only the short label + detail go in the email. These map 1:1 to the `Opp1 Title` / `Opp1 Detail` columns the current Apps Script uses. Section 8's `findings.email_phrase` column is replaced by `email_label` + `email_detail`. Both are editable on the review screen before sending.
+Every finding code has **two** fixed text templates: a short `email_label` (2–6 words) and an `email_detail` (one sentence, ≤ 15 words, giving the **problem + the fix or benefit**, e.g. "A branded email would build trust."). The review screen also shows each finding's full problem, evidence and suggested solution for Aysha's own reference, even though only the short label + detail go in the email. These map 1:1 to the `Opp1 Title` / `Opp1 Detail` columns the current Apps Script uses. Aysha edits their wording in the draft body before sending; the stored finding is not changed. The per-code `title`, `problem` and `solution` texts live in one config file.
 
 ### 14.2 Placeholders
 
@@ -373,7 +401,7 @@ So every finding code needs **two** fixed phrase templates instead of one `email
 
 **Important technical note:** the Gmail API does **not** add the signature saved in Gmail settings. Emails sent through the API go out exactly as built. So the signature has to be part of the email the tool builds, the same way the current Apps Script does it.
 
-Stored in `app/email_assets/signature.html` (editable from a Settings page, not hardcoded in Python). Exact HTML, ported from the Apps Script:
+Stored in `app/email_assets/signature.html`, with a plain-text version in `signature.txt` (not hardcoded in Python; shown read-only on the Settings page, with the `cid:` images swapped for data URIs in every browser preview). Exact HTML, ported from the Apps Script:
 
 ```html
 <table cellpadding="0" cellspacing="0" style="font-family:Verdana,Geneva,sans-serif;margin-top:12px"><tr>
@@ -429,16 +457,32 @@ The Gmail API sender builds a `multipart/related` message with these as inline p
 4. Scopes: **`gmail.send`** (sending) and **`gmail.readonly`** (only to detect "no" replies, Section 15a). Nothing broader. No modify, delete or label permissions.
 5. Known annoyance: in Testing mode, Google refresh tokens expire after about 7 days. The app must detect `invalid_grant`, show a "Reconnect Gmail" banner, and never crash.
 
-**Pre-send checks, all enforced server-side in `POST /drafts/{id}/send`, in this order:**
-1. `confirm: true` present in the request.
-2. Gmail is connected and the token is valid.
-3. Emails sent in the last 24h (rolling) < `DAILY_SEND_CAP`. Otherwise return 429 with `send_blocked_cap` logged.
-4. At least `MIN_SECONDS_BETWEEN_SENDS` (default 20s, matching the script's `GAP_SECONDS` lower bound; reviewing each email naturally adds more) since the last send. Otherwise return 429 with seconds remaining.
-5. Recipient email and domain are not in `suppression`.
-6. No previous `sent` draft exists for this domain.
-7. No unfilled placeholders; opt-out text and sender identity are present.
-8. Recipient has a valid syntax and MX record.
-9. If confidence = `guess`, the request must also include `{acknowledge_guess: true}` (the UI shows an extra warning checkbox).
+**Pre-send checks, all enforced server-side in `POST /drafts/{id}/send`, in this order** (HTTP status, error code):
+1. `confirm: true` present. (400 `confirm_required`)
+2. The draft is not already `sent`. A `failed` draft may be retried. (409 `already_sent`)
+3. Gmail is connected and the token is valid. (401 `gmail_not_connected`)
+4. An opt-out check (15a) has succeeded in the last 10 minutes, or succeeds now. If it fails, nothing is sent. (503 `optout_check_failed`)
+5. Emails sent in the last 24h (rolling) < `DAILY_SEND_CAP`; log `send_blocked_cap`. (429 `daily_cap_reached`)
+6. At least `MIN_SECONDS_BETWEEN_SENDS` (default 20s, matching the script's `GAP_SECONDS` lower bound) since the last send. (429 `gap_too_short`, with `retry_after_seconds`)
+7. Recipient email, recipient domain and audit domain are not in `suppression`. (409 `suppressed`)
+8. None of the audit domain, recipient address or recipient domain has been contacted before (sent drafts, and `prior_contacts` as matched in 15b). (409 `already_contacted`)
+9. No unfilled placeholders; subject and body not empty; signature and opt-out available. (422 `content_invalid`)
+10. Recipient is a stored candidate for this audit, with valid syntax and an MX record. (422 `recipient_invalid`)
+11. If `confidence = guess` or `method = generic_fallback`: `acknowledge_guess: true`. (409 `guess_not_acknowledged`)
+12. If the region profile has `require_extra_confirm`: `acknowledge_compliance: true`. (409 `compliance_not_acknowledged`)
+
+A Gmail API failure returns 502 `gmail_send_failed`.
+
+**One send at a time:** checks, send and recording run under a single lock. Checks 2, 5, 6 and 8 also read `data/send_recovery.log`.
+
+**Free email providers:** the list lives in `app/config_files/email_providers.yaml` and can be edited without code changes (starting list in Section 20a). For an address on one of these providers, suppression and dedupe use the **full address only**, never the provider's domain. For a company domain they cover the **whole domain**. This applies to checks 7 and 8 and to 15a, 15b and 15c. It is separate from the list used by the `DESIGN_FREE_EMAIL_ON_SITE` check.
+
+**Opt-out suppression rule** (used by 15a, 15b, 15c and `not_interested`), reason `unsubscribed`:
+- always suppress the person's email address;
+- also suppress its domain, unless it is a free email provider;
+- also suppress the business's website domain, when known (from the audit or the imported row).
+
+An existing `manual` entry for the same value is changed to `unsubscribed`, so it can't be deleted.
 
 **On send:** build a MIME message (From = Aysha's Gmail, display name from settings), send through `users.messages.send`, store `gmail_message_id`, set draft `sent`, set audit `outreach_status = sent`, write `event_log`.
 
@@ -457,21 +501,33 @@ The Gmail API sender builds a `multipart/related` message with these as inline p
 Prompted by a real reply on 2026-12-07 (a Swiss law firm answered "no" to the opt-out line). People reply "no" exactly as the opt-out line asks, so the tool must catch those replies **without depending on Aysha remembering to mark them by hand**.
 
 - **Extra OAuth scope:** `gmail.readonly`, used only to search for replies. It is requested at the same one-time Gmail connect step, so no extra setup is needed.
-- **Check:** Gmail search `in:inbox newer_than:60d` limited to threads containing a message the tool (or the old Apps Script) sent. A reply counts as an **opt-out** if its new text (after removing quoted history and signatures) is short (≤ 10 words) and matches: `no`, `no thanks`, `no thank you`, `not interested`, `stop`, `unsubscribe`, `remove me`, `please remove`, `take me off`, `nein`, `nein danke`, `kein interesse`, `non`, `non merci`, `pas intéressé`. Matching is case-insensitive and ignores punctuation.
-- **Action:** add the sender's email **and** their domain to `suppression` (reason `unsubscribed`), set the audit's `outreach_status = not_interested`, and write `event_log`. The suppression is permanent.
+- **Check:** Gmail search `in:inbox newer_than:60d` limited to threads containing a message the tool (or the old Apps Script) sent. A reply counts as an **opt-out** if its new text (after removing quoted history and signatures) is short (≤ 10 words) and matches: `no`, `no thanks`, `no thank you`, `not interested`, `stop`, `unsubscribe`, `remove me`, `please remove`, `take me off`, `nein`, `nein danke`, `kein interesse`, `non`, `non merci`, `pas intéressé`. Matching is case-insensitive and ignores punctuation. Replies are found by Gmail thread (for messages the tool sent) and by sender address (sent drafts and `prior_contacts`). For imported contacts with no audit, only `suppression` is updated.
+- **Action:** apply the opt-out suppression rule (Section 15) to the sender, set the audit's `outreach_status = not_interested`, and write `event_log`. The suppression is permanent.
 - **When it runs:** on app start, before every send (cached for 10 minutes so it doesn't slow down sends), and with a "Check replies now" button.
-- **Anything ambiguous** (a longer reply, a question, an out-of-office) is **not** auto-classified. It shows on the History page as "Replied: needs your review" so Aysha can mark it herself.
+- **Anything ambiguous** (a longer reply, a question, an out-of-office) is **not** auto-classified. It is saved in `replies` as `needs_review` and shows on the History page as "Replied: needs your review" until Aysha resolves it.
 - **The tool never sends anything in response** to a reply. There's no auto-reply or confirmation email.
 
 ### 15b. Import history from the current Apps Script
 
 Aysha has already emailed prospects through the Apps Script + Google Sheet (e.g. Dubai_Dental, Plumbers sheets). The new tool must **never re-email** any of them.
 
-- `POST /import/history` takes a CSV export of each sheet (columns `Email`, `Company Name`, `Status`, plus optional others).
-- Every row with a `Status` starting with `Sent` is recorded as already contacted, so its domain is deduped (Section 3, rule 5).
-- Rows can also be marked opted-out in the CSV (e.g. a `Status` of `No` / `Unsubscribed`). These go straight into `suppression`.
+- `POST /import/history` takes a CSV export of each sheet (columns `Email`, `Company Name`, `Status` and a website column, plus optional others). Headers are matched case-insensitively, ignoring surrounding spaces. The website column may be headed `Website`, `Website URL`, `URL` or `Site`.
+- **Row's domain:** the website value, normalised with the same function as `POST /audits` (lowercase host without `www.`; a missing `http(s)://` is accepted). If the website is empty or not a valid address, use the email's domain, but only if it isn't a free email provider; otherwise the domain is null.
+- Every row with a `Status` starting with `Sent` is saved in `prior_contacts` with that domain, which is then recorded as already contacted (Section 3, rule 5). Imports don't count towards the daily cap.
+- **Dedupe against imports** (`POST /audits` and send check 8) blocks any of: the row's domain; its email address; its email's domain, unless that is a free email provider.
+- The import response reports any row it could not use, with the reason, so nothing is dropped silently.
+- Rows can also be marked opted-out in the CSV (e.g. a `Status` of `No` / `Unsubscribed`). These go straight into `suppression` (opt-out suppression rule, Section 15).
 - Known opt-out to add on day one: **Berner Anwälte (Bern)**. Use the exact domain from the `info@` address it replied from. The opt-out reply check (15a) will also find it automatically, since it searches replies to old Apps Script emails too.
 - Import is idempotent: importing the same CSV twice creates no duplicates.
+
+### 15c. Delete this contact
+
+`DELETE /audits/{id}/contact`, from a button on the History page. The confirm dialog says this person and company will never be emailed again. In one transaction:
+1. Apply the opt-out suppression rule (Section 15) to every address stored for the audit (candidates and draft recipients). Suppression entries are always kept.
+2. Delete the audit's `contacts`, `email_candidates` and unsent drafts. Sent drafts stay, because the cap and dedupe need them; their `contact_id` becomes null.
+3. Log `contact_deleted`, with no name or address in `detail`.
+
+Refused with 409 while the audit is running.
 
 ## 16. Decision step (plain Python, no framework)
 
@@ -500,6 +556,8 @@ else:
     → READY. Pre-fill the draft with the default template + top 3 findings.
 ```
 
+`readiness.state` is one of, in the order of the branches above: `failed`, `blocked`, `no_contact`, `low_opportunity`, `guess_email`, `generic_email`, `ready`. It is null while the audit is running and is not stored. It only controls what is shown; the send route re-checks everything.
+
 This logic is the core "agentic" part. Aysha should be able to explain and rebuild it without AI help.
 
 ## 17. Error handling
@@ -519,10 +577,10 @@ Target audit time: **under 60 seconds** per site (PSI is the slowest part; run i
 
 ## 18. Project structure
 
-Two apps in one repo, both running locally: **backend** (FastAPI, `http://localhost:8000`, API only) and **frontend** (Next.js, `http://localhost:3000`). A single `start.bat` / `start.ps1` launches both.
+Two apps in one repo, both running locally: **backend** (FastAPI, `http://localhost:8000`, API only) and **frontend** (Next.js, `http://localhost:3000`). A single `start.ps1` launches both.
 
 ```
-cold-outreach-auditor/
+<repo root>/                 ← the existing repository folder; do not create a nested one
 ├── PROJECT_SPEC.md          ← this file
 ├── AGENT_PERSONAS.md        ← persona prompts for every AI session
 ├── README.md
@@ -533,10 +591,11 @@ cold-outreach-auditor/
 │   ├── app/
 │   │   ├── main.py          ← FastAPI app, CORS allows only http://localhost:3000
 │   │   ├── config.py        ← settings + thresholds
-│   │   ├── config/regions.yaml
+│   │   ├── config_files/    ← regions.yaml, email_providers.yaml
+│   │   ├── migrations/      ← numbered SQL files (Section 20a)
 │   │   ├── db.py            ← SQLite connection + migrations
 │   │   ├── models/          ← pydantic models (request/response contracts)
-│   │   ├── routers/         ← audits, drafts, templates, suppression, auth, history, import
+│   │   ├── routers/         ← health, settings, stats, audits, drafts, templates, suppression, auth, history, replies, optouts, import
 │   │   ├── services/
 │   │   │   ├── fetcher.py   ← PageFetcher interface: TinyFishFetcher, HttpxFetcher
 │   │   │   ├── crawler.py
@@ -550,7 +609,7 @@ cold-outreach-auditor/
 │   │   │   ├── renderer.py  ← template placeholders + signature
 │   │   │   ├── gmail_sender.py
 │   │   │   └── optout_checker.py ← Section 15a
-│   │   └── email_assets/    ← signature.html, webforest-logo.png, facebook-icon.png, linkedin-icon.png
+│   │   └── email_assets/    ← signature.html, signature.txt, webforest-logo.png, facebook-icon.png, linkedin-icon.png
 │   ├── data/                ← app.db, screenshots, raw html (gitignored)
 │   ├── secrets/             ← OAuth files (gitignored)
 │   └── tests/
@@ -568,10 +627,10 @@ cold-outreach-auditor/
 
 | Route | Page | Backend calls |
 |---|---|---|
-| `/` | **New audit:** URL box + region picker, today's send count (`12 / 40`), Gmail connection status, opt-out check status | `POST /audits`, `GET /health` |
-| `/audits/[id]` | **Audit workspace:** progress while running, then the review screen (findings with evidence + checkboxes, contact, email + confidence, recipient local time, warnings, screenshot, live email preview, editable subject/body, Send/Skip) | `GET /audits/{id}`, `PATCH /audits/{id}/contact`, `POST /drafts`, `PATCH /drafts/{id}`, `POST /drafts/{id}/send`, `POST /audits/{id}/skip` |
-| `/history` | All audits, filter by status/region, inline outreach-status change, "Replied: needs your review" list, "Check replies now" | `GET /history`, `PATCH /audits/{id}/outreach-status`, `POST /opt-outs/check` |
-| `/settings` | Templates, signature preview, daily cap, suppression list, import old sheets (CSV), Gmail connect/reconnect | templates, suppression, `/import/history`, `/auth/google/start` |
+| `/` | **New audit:** URL box + region picker, send count for the last 24h (`12 / 40`), Gmail connection status, last opt-out check. A skipped domain opens its existing audit | `POST /audits`, `GET /health`, `GET /settings`, `GET /stats/today` |
+| `/audits/[id]` | **Audit workspace:** progress while running, then the review screen (findings with evidence + checkboxes, contact, email + confidence, recipient local time, warnings, screenshot, live email preview, editable subject/body, Send/Skip), "Re-run audit" on failed or skipped audits | `GET /audits/{id}`, `GET /audits/{id}/screenshot/{variant}`, `POST /audits/{id}/rerun`, `PATCH /audits/{id}/contact`, `GET /templates`, `POST /drafts`, `GET /drafts/{id}`, `PATCH /drafts/{id}`, `POST /drafts/{id}/send`, `POST /audits/{id}/skip` |
+| `/history` | All audits, filter by status/region, inline outreach-status change (`new` shows as "Audited" once the audit has completed; `not_interested` as "Not interested"), "Delete this contact" button, "Replied: needs your review" list, "Check replies now" | `GET /history`, `PATCH /audits/{id}/outreach-status`, `POST /replies/{id}/resolve`, `POST /opt-outs/check`, `DELETE /audits/{id}/contact` |
+| `/settings` | Templates, signature preview, daily cap (read-only), suppression list, import old sheets (CSV), Gmail connect/reconnect | `GET /settings`, `GET /health`, `/templates`, `/suppression`, `POST /import/history`, `GET /auth/google/start` |
 
 **Frontend rules:**
 - The frontend **never** decides whether an email may be sent. Every safeguard (cap, gap, dedupe, suppression, placeholders, guess acknowledgement, Swiss extra confirmation) is enforced by the backend. The UI only shows the backend's answer clearly.
@@ -600,26 +659,26 @@ Same workflow as the previous project: **Coder → Reviewer → fix → Tester**
 
 | # | Ticket | Depends on | Status |
 |---|---|---|---|
-| B0 | **Scaffold:** FastAPI app, CORS (localhost:3000 only), config + `regions.yaml` (UAE, CH), SQLite + migrations for all Section 8 tables, `.env.example`, `.gitignore`, `/health` | — | Not started |
+| B0 | **Scaffold:** FastAPI app, CORS (localhost:3000 only), config + `regions.yaml` (UAE, CH, other) + `email_providers.yaml`, SQLite + migrations for all Section 8 tables, `.env.example`, `.gitignore`, `/health` (decisions in 20a) | — | Not started |
 | B1 | **Fetcher + crawler:** `PageFetcher` interface (TinyFish + httpx), robots.txt, page prioritisation (incl. Impressum + multilingual pages), 15-page cap, delays, store `pages` | B0 | Not started |
 | B2 | **SEO audit** (Section 11) + findings storage + `email_label`/`email_detail` templates | B1 | Not started |
 | B3 | **Design audit** (Section 10): PageSpeed client, HTML checks, Playwright screenshots | B1 | Not started |
 | B4 | **Contact finder** (Section 12) incl. multilingual roles, Impressum, TinyFish Search fallback, evaluate TinyEnrich | B1 | Not started |
 | B5 | **Email finder** (Section 13) incl. MX, pattern guessing, optional SMTP check | B4 | Not started |
-| B6 | **Audit orchestration:** `POST /audits` background job, status updates, error handling (Section 17), decision step (Section 16), region warnings | B2, B3, B5 | Not started |
-| B7 | **Templates + renderer:** template CRUD, renderer (Section 14), signature + inline images, HTML + plain-text output, `POST/PATCH /drafts` | B6 | Not started |
-| B8 | **Gmail OAuth + send:** OAuth flow (send + readonly), all pre-send checks (Section 15), cap, gap, recovery log | B7 | Not started |
-| B9 | **History, suppression, import, opt-out check:** history route, outreach status, suppression CRUD, dedupe, CSV import (15b), opt-out reply check (15a) | B8 | Not started |
+| B6 | **Audit orchestration:** `POST /audits` background job, status updates, error handling (Section 17), decision step (Section 16), region warnings, `GET /audits/{id}`, screenshot, rerun, skip and `PATCH` contact routes | B2, B3, B5 | Not started |
+| B7 | **Templates + renderer:** template CRUD, renderer (Section 14), signature + inline images, HTML + plain-text output, seed default template, `POST/GET/PATCH /drafts`, `GET /settings` | B6 | Not started |
+| B8 | **Gmail OAuth + send:** OAuth flow (send + readonly), all pre-send checks (Section 15), cap, gap, recovery log, opt-out reply check (15a) + `POST /opt-outs/check`, `GET /stats/today` | B7 | Not started |
+| B9 | **History, suppression, import:** history route, outreach status, reply resolve, suppression CRUD, CSV import (15b), delete contact (15c) | B8 | Not started |
 
 **Frontend** (same stack as the previous project: Next.js + TypeScript + Tailwind)
 
 | # | Ticket | Depends on | Status |
 |---|---|---|---|
 | F1 | **Scaffold:** Next.js + TS + Tailwind in `frontend/`, `constants.ts` (APP_NAME), `api.ts` client, `types.ts`, app shell with nav (New audit / History / Settings) | B0 | Not started |
-| F2 | **New audit page (`/`)** + progress view on `/audits/[id]` (polling) | F1, B6 | Not started |
-| F3 | **Review screen** on `/audits/[id]`: findings + evidence + selection, contact/email editing, warnings, screenshot, live preview, Skip | F2, B7 | Not started |
+| F2 | **New audit page (`/`)** + progress view on `/audits/[id]` (polling); a skipped domain opens its existing audit | F1, B6 | Not started |
+| F3 | **Review screen** on `/audits/[id]`: findings + evidence + selection, contact/email editing, warnings, screenshot, live preview, Skip, Re-run audit | F2, B7 | Not started |
 | F4 | **Send flow:** confirm dialog (incl. guess acknowledgement and Swiss extra confirmation), clear display of every backend refusal (cap, gap, suppressed, unfilled placeholder, token expired) | F3, B8 | Not started |
-| F5 | **History page** (`/history`) incl. "needs your review" replies and "Check replies now" | F1, B9 | Not started |
+| F5 | **History page** (`/history`) incl. "needs your review" replies, "Check replies now" and "Delete this contact" | F1, B9 | Not started |
 | F6 | **Settings page** (`/settings`): templates, signature preview, cap, suppression list, CSV import, Gmail connect/reconnect | F1, B7–B9 | Not started |
 
 **Final**
@@ -628,6 +687,74 @@ Same workflow as the previous project: **Coder → Reviewer → fix → Tester**
 |---|---|---|---|
 | Z1 | **Evaluation set + README** (setup guide incl. Google Cloud steps, architecture diagram, known limitations), `start.ps1` | all | Not started |
 
+
+### 20a. B0 decisions
+
+**Builds:** `backend/` (app, config, DB, `/health`, tests), root `.gitignore`, `backend/.env.example`. No frontend, `start.ps1`, README, seed data or other routes.
+
+- **Python 3.12.** `requirements.txt` pins only what B0 uses (FastAPI, uvicorn, pydantic-settings, PyYAML, tzdata, pytest, httpx for the test client). Later tickets add their own. `tzdata` is needed for time zones on Windows.
+- **Run** from `backend/`: `uvicorn app.main:app --host 127.0.0.1 --port 8000`. The app must start with empty API keys and no OAuth files, and creates `data/` itself.
+- **Database:** standard-library `sqlite3`, no ORM. `PRAGMA foreign_keys=ON`, one connection per request or job. Path `backend/data/app.db`.
+- **Migrations:** numbered SQL files in `app/migrations/`, applied at startup, tracked with `PRAGMA user_version`. Running twice changes nothing.
+- **Columns:** ids and enums are TEXT (enums with a CHECK constraint, except `region`); bools INTEGER 0/1; JSON as TEXT. NOT NULL unless Section 8 says nullable. Deleting an audit cascades to pages, findings, contacts, email_candidates and drafts. `drafts.contact_id`, `drafts.template_id` and `email_candidates.contact_id` are set null when the referenced row is deleted. Index `audits.domain`, `prior_contacts.domain`, `suppression.value` and every `audit_id`. `suppression` is unique on (`value`, `type`). `outreach_status` defaults to `new`.
+- **Timestamps:** `YYYY-MM-DDTHH:MM:SS.ffffffZ`, from one shared helper.
+- **`/health` in B0:** `{"status": "ok", "gmail_connected": false, "last_optout_check_at": null}`.
+- **Errors:** register one handler producing the Section 9 error shape, including validation errors.
+- **Local protection:** CORS allows origin `http://localhost:3000` only, no credentials. Reject requests whose Host is not `localhost` or `127.0.0.1`. Reject POST/PUT/PATCH/DELETE whose `Origin` is present and is not `http://localhost:3000`, so other websites open in the browser can't trigger actions.
+- **Logging:** standard `logging`, prefixed with `APP_NAME`. Never log secrets.
+- **Tests:** pytest, temporary database: health, all tables created, migrations idempotent, both config files load, foreign origin and host rejected.
+
+**`regions.yaml`:** the key is the region code. Validate at startup and fail with a clear message. `DEFAULT_REGION` must be one of the keys. `defaults` keywords apply to every region and each region adds to them.
+
+```yaml
+defaults:
+  page_keywords: [about, team, our story, leadership, contact, founder]
+  role_keywords: [founder, co-founder, owner, ceo, managing director, md, director,
+                  principal, managing partner, general manager, marketing manager, head of]
+regions:
+  uae:
+    name: UAE
+    timezone: Asia/Dubai
+    send_window: {start: "09:00", end: "17:00"}
+    workweek: [mon, tue, wed, thu, fri]
+    page_keywords: ["من نحن", "اتصل بنا"]
+    role_keywords: [founder & ceo, clinic director, medical director]
+    compliance_notes: "UAE (checked 2026-12-07): identify yourself, give an easy opt-out and honour it immediately, make no misleading claims."
+    require_extra_confirm: false
+    sensitive_industries: []
+  ch:
+    name: Switzerland
+    timezone: Europe/Zurich
+    send_window: {start: "08:30", end: "17:00"}
+    workweek: [mon, tue, wed, thu, fri]
+    page_keywords: [Impressum, Über uns, Team, Kontakt, À propos, Équipe, Mentions légales, Chi siamo, Contatti, Note legali]
+    role_keywords: [Gründer, Gründerin, Inhaber, Inhaberin, Geschäftsführer, Geschäftsführerin,
+                    Geschäftsführung, Verantwortlich, Partner, Leitung, fondateur, fondatrice,
+                    propriétaire, directeur, directrice, gérant, fondatore, titolare, direttore]
+    compliance_notes: "Switzerland: anti-spam law (UWG Art. 3 o) applies. This email is individual, identifies you and has an opt-out."
+    require_extra_confirm: true
+    sensitive_industries: [law, lawyer, Anwalt, Anwälte, Rechtsanwalt, Kanzlei, avocat, avvocato, notary, Notar]
+  other:
+    name: Other
+    timezone: null
+    send_window: null
+    workweek: null
+    page_keywords: []
+    role_keywords: []
+    compliance_notes: "Check this country's anti-spam and data protection rules before sending."
+    require_extra_confirm: false
+    sensitive_industries: []
+```
+
+A null `timezone` hides the local time and the send-window warning.
+
+**`email_providers.yaml`** (validated at startup; entries are lowercase domains):
+
+```yaml
+free_email_domains: [gmail.com, googlemail.com, yahoo.com, hotmail.com, outlook.com, live.com,
+                     icloud.com, aol.com, proton.me, protonmail.com, rediffmail.com,
+                     bluewin.ch, gmx.ch, gmx.net, emirates.net.ae, eim.ae]
+```
 
 ## 21. Open items (decide before the noted ticket)
 
@@ -646,7 +773,7 @@ Same workflow as the previous project: **Coder → Reviewer → fix → Tester**
 
 ### 22a. Country profiles (config-driven)
 
-Targets change often, so everything country-specific lives in `app/config/regions.yaml`, one block per region. **Adding a new country means adding one block, with no code changes.** Each profile holds:
+Targets change often, so everything country-specific lives in `app/config_files/regions.yaml`, one block per region. **Adding a new country means adding one block, with no code changes.** Each profile holds:
 
 | Field | Purpose |
 |---|---|
@@ -658,6 +785,7 @@ Targets change often, so everything country-specific lives in `app/config/region
 | `role_keywords` | Extra role words for the contact finder (Section 12) |
 | `compliance_notes` | Shown as a reminder banner on the review screen |
 | `require_extra_confirm` | If `true`, the send dialog shows the compliance note and needs one extra tick |
+| `sensitive_industries` | Words that trigger the high-complaint-risk warning (may be empty) |
 
 **Send-window warning (not scheduling):** the review screen shows "It's 15:40 in Zurich" or "It's 22:10 in Dubai, outside business hours", and warns, without blocking, when sending outside the recipient's window. Sending is always a manual click, so there's no scheduled sending in v1.
 
@@ -679,7 +807,7 @@ Targets change often, so everything country-specific lives in `app/config/region
 ### 22b. General risks
 
 - **Gmail account risk:** a personal Gmail used for cold outreach can be rate-limited or suspended if bounces or spam complaints are high. Mitigations are built in (daily cap, delays, dedupe, suppression, confidence warnings). Long term, moving to a separate Google Workspace domain is recommended (v2).
-- **Data minimisation:** store only what's needed (name, role, email, source link). The suppression list and "delete this contact" action support opt-out and deletion requests in every region.
+- **Data minimisation:** store only what's needed (name, role, email, source link). The suppression list and "delete this contact" action (Section 15c) support opt-out and deletion requests in every region. Deletion is partial (Section 24, KI-1).
 - **Crawling etiquette:** robots.txt respected, low page cap, polite delays, honest User-Agent.
 - **Changing targets:** when a new country is added, check its anti-spam and data protection rules and record them in its profile's `compliance_notes`, with the date checked.
 
@@ -694,4 +822,8 @@ Targets change often, so everything country-specific lives in `app/config/region
 
 ## 24. Known issues log
 
-*(Empty. Reviewer/Tester findings get logged here per ticket, same as the previous project.)*
+*(Reviewer/Tester findings get logged here per ticket, same as the previous project.)*
+
+| ID | Logged | Issue | Status |
+|---|---|---|---|
+| KI-1 | 2026-12-07 | "Delete this contact" (15c) is not full erasure. The address, and possibly the name, stays in sent drafts, `suppression`, `prior_contacts`, `replies` and saved page copies. A request for full erasure has to be handled by hand, keeping the suppression entry. | Accepted limitation for v1 |
