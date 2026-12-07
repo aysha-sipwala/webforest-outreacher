@@ -15,6 +15,10 @@ MIGRATIONS_DIR = BACKEND_DIR / "app" / "migrations"
 _MIGRATION_NAME = re.compile(r"^(\d{3})_\w+\.sql$")
 
 
+class MigrationError(RuntimeError):
+    """The migration files and the database don't fit together."""
+
+
 def utc_now() -> str:
     """The one timestamp format used in every table."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -35,10 +39,10 @@ def _find_migrations(migrations_dir: Path) -> list[tuple[int, Path]]:
     for path in sorted(migrations_dir.glob("*.sql")):
         match = _MIGRATION_NAME.match(path.name)
         if not match:
-            raise RuntimeError(f"Bad migration file name: {path.name}")
+            raise MigrationError(f"Bad migration file name: {path.name}")
         found.append((int(match.group(1)), path))
     if [version for version, _ in found] != list(range(1, len(found) + 1)):
-        raise RuntimeError("Migrations must be numbered 001, 002, ... with no gaps or repeats")
+        raise MigrationError("Migrations must be numbered 001, 002, ... with no gaps or repeats")
     return found
 
 
@@ -60,7 +64,7 @@ def _check_foreign_keys(conn: sqlite3.Connection, migration: str) -> None:
         for row in conn.execute("PRAGMA foreign_key_check").fetchall()
     ]
     if problems:
-        raise RuntimeError(
+        raise MigrationError(
             f"Migration {migration} breaks foreign keys and was rolled back: "
             + "; ".join(problems[:5])
         )
@@ -81,6 +85,12 @@ def run_migrations(db_path: Path = DB_PATH, migrations_dir: Path = MIGRATIONS_DI
         # Must be set outside a transaction, or SQLite ignores it.
         conn.execute("PRAGMA foreign_keys = OFF")
         current = conn.execute("PRAGMA user_version").fetchone()[0]
+        latest = len(migrations)
+        if current > latest:
+            raise MigrationError(
+                f"Its schema version is {current}, newer than this code's latest migration "
+                f"({latest}). Update the code (git pull). Don't delete the database."
+            )
         for version, path in migrations:
             if version <= current:
                 continue
@@ -95,3 +105,21 @@ def run_migrations(db_path: Path = DB_PATH, migrations_dir: Path = MIGRATIONS_DI
                 raise
             current = version
     return current
+
+
+def check_database(db_path: Path = DB_PATH) -> int:
+    """Migrate, and prove the database is sound and writable. Returns the schema version."""
+    with closing(connect(db_path)) as conn:
+        # Before migrating: don't alter a damaged file.
+        result = conn.execute("PRAGMA quick_check").fetchone()[0]
+        if result != "ok":
+            raise sqlite3.DatabaseError(f"database disk image is malformed ({result})")
+    version = run_migrations(db_path)
+    with closing(connect(db_path)) as conn:
+        try:
+            # A real write, then undone. A read-only or locked file fails here.
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE _startup_write_test (x)")
+        finally:
+            conn.rollback()
+    return version

@@ -5,7 +5,15 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -15,7 +23,7 @@ EMAIL_PROVIDERS_PATH = CONFIG_FILES_DIR / "email_providers.yaml"
 
 
 class ConfigError(RuntimeError):
-    """A configuration file is missing or invalid."""
+    """The app cannot start: a setting, config file or database is unusable."""
 
 
 class Settings(BaseSettings):
@@ -78,7 +86,8 @@ class Region(_Strict):
         if value is not None:
             try:
                 ZoneInfo(value)
-            except (KeyError, ValueError) as exc:
+            # OSError: a folder of zones such as "Europe".
+            except (KeyError, ValueError, OSError) as exc:
                 raise ValueError(f"unknown time zone {value!r}") from exc
         return value
 
@@ -91,6 +100,18 @@ class _KeywordDefaults(_Strict):
 class _RegionsFile(_Strict):
     defaults: _KeywordDefaults
     regions: dict[str, Region] = Field(min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _codes_are_text(cls, data):
+        regions = data.get("regions") if isinstance(data, dict) else None
+        for code in regions if isinstance(regions, dict) else []:
+            if not isinstance(code, str):
+                raise ValueError(
+                    f"a region code was read as {code!r}, not as text. YAML reads unquoted "
+                    'no, yes, on and off as true/false, so quote the code, e.g. "no":'
+                )
+        return data
 
 
 class _EmailProvidersFile(_Strict):
@@ -123,11 +144,33 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 
 
 def _load_yaml(path: Path, model: type[BaseModel]):
+    """Read and validate a config file. Any failure is a one-line ConfigError."""
     try:
         data = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
         return model.model_validate(data)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
-        raise ConfigError(f"Invalid config file {path.name}: {exc}") from exc
+    # ValidationError and UnicodeDecodeError are ValueErrors, so they come first.
+    except ValidationError as exc:
+        reason = "; ".join(
+            ".".join(str(part) for part in error["loc"] or ["file"])
+            + ": "
+            + error["msg"].removeprefix("Value error, ")
+            for error in exc.errors()[:3]
+        )
+        fix = "Correct that entry (times such as \"17:00\" need quotes)"
+    except UnicodeDecodeError:
+        reason, fix = "the file is not UTF-8 text", "Save it as UTF-8"
+    except ValueError as exc:  # e.g. 2026-02-30, which YAML tries to read as a date
+        reason, fix = str(exc), "Fix the impossible value, or put quotes around it"
+    except yaml.MarkedYAMLError as exc:
+        mark = exc.problem_mark
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        reason, fix = f"{exc.problem}{where}", "Correct the YAML there"
+    except yaml.YAMLError as exc:
+        reason, fix = str(exc), "Correct the YAML"
+    except OSError as exc:
+        reason, fix = f"cannot read the file ({exc.strerror})", "Restore it (git checkout)"
+    message = f"Invalid config file {path.name}: {reason}. {fix} in app/config_files/{path.name}."
+    raise ConfigError(" ".join(message.split()))
 
 
 def load_regions(path: Path = REGIONS_PATH) -> dict[str, Region]:

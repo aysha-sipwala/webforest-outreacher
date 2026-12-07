@@ -8,6 +8,7 @@ import uvicorn
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app import preflight
 from app.config import ConfigError, Settings
 from app.main import create_app
 
@@ -35,8 +36,11 @@ def test_app_name_comes_from_config(tmp_path):
 
 
 @pytest.mark.filterwarnings("ignore:.*found in sys.modules:RuntimeWarning")
-def test_server_binds_to_loopback_only(app, monkeypatch):
+def test_server_binds_to_loopback_only(settings, tmp_path, monkeypatch):
     """Runs `python -m app.main`, then really starts the server it configured."""
+    # Startup checks against a temporary database, not the real backend/.env and data.
+    checked = preflight.run_preflight(settings, tmp_path / "data")
+    monkeypatch.setattr(preflight, "run_preflight", lambda: checked)
     captured = []
     real_run = uvicorn.Server.run
     monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets=None: captured.append(self))
@@ -46,7 +50,7 @@ def test_server_binds_to_loopback_only(app, monkeypatch):
     [server] = captured
     assert server.config.port == 8000
 
-    server.config.app = app  # temporary database and test settings
+    server.config.app = create_app(checked=checked)  # temporary database and test settings
     server.config.port = 0  # any free port, so a running dev server doesn't clash
     thread = threading.Thread(target=real_run, args=(server,), daemon=True)
     thread.start()
