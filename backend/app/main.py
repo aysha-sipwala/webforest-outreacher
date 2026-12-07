@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import ConfigError, Settings, load_email_providers, load_regions
 from app.db import DATA_DIR, run_migrations
-from app.errors import register_error_handlers
+from app.errors import UnhandledErrorMiddleware, register_error_handlers
 from app.routers import health
 from app.security import ALLOWED_ORIGIN, LocalOnlyMiddleware
 
@@ -39,6 +39,11 @@ def create_app(settings: Settings | None = None, data_dir: Path = DATA_DIR) -> F
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         configure_logging(settings.app_name)
+        if not settings.sender_name.strip():
+            raise ConfigError(
+                "SENDER_NAME is missing or empty. Set it in backend/.env "
+                "(see .env.example): it is the name recipients see."
+            )
         regions = load_regions()
         if settings.default_region not in regions:
             raise ConfigError(
@@ -54,6 +59,8 @@ def create_app(settings: Settings | None = None, data_dir: Path = DATA_DIR) -> F
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.state.settings = settings
+    # The last middleware added runs first: LocalOnly, then CORS, then this one.
+    app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[ALLOWED_ORIGIN],
@@ -61,7 +68,6 @@ def create_app(settings: Settings | None = None, data_dir: Path = DATA_DIR) -> F
         allow_headers=["Content-Type"],
         allow_credentials=False,
     )
-    # Added last, so it runs first.
     app.add_middleware(LocalOnlyMiddleware)
     register_error_handlers(app)
     app.include_router(health.router)

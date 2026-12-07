@@ -15,7 +15,7 @@ def _ignore_machine_environment(monkeypatch):
 @pytest.fixture
 def settings():
     # _env_file=None: never read the real backend/.env.
-    return Settings(_env_file=None)
+    return Settings(_env_file=None, sender_name="Test Sender")
 
 
 @pytest.fixture

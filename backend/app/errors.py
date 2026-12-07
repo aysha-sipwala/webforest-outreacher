@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 def error_response(
@@ -37,8 +38,43 @@ async def _validation_error(request: Request, exc: RequestValidationError) -> JS
     return error_response(422, "validation_error", "Request validation failed", details=details)
 
 
-async def _unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+def _internal_error() -> JSONResponse:
     return error_response(500, "internal_error", "Something went wrong. See the server log.")
+
+
+async def _unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    return _internal_error()
+
+
+class UnhandledErrorMiddleware:
+    """Answers a crash from inside CORSMiddleware, so the 500 carries CORS headers.
+
+    Starlette runs its own Exception handler outside every middleware, where the
+    browser would hide the response from the frontend. Add this before CORSMiddleware.
+    The exception is re-raised so the server still logs the traceback.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def track(message: Message) -> None:
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, track)
+        except Exception:
+            if not started:
+                await _internal_error()(scope, receive, send)
+            raise
 
 
 def register_error_handlers(app: FastAPI) -> None:

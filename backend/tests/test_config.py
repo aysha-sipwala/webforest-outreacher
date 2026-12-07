@@ -1,8 +1,11 @@
+import re
+
 import pytest
 import yaml
 
 from app.config import (
     BACKEND_DIR,
+    EMAIL_PROVIDERS_PATH,
     REGIONS_PATH,
     ConfigError,
     Settings,
@@ -34,6 +37,63 @@ ENV_VARIABLES = {
     "DEFAULT_REGION",
     "SENDER_NAME",
 }
+
+
+def spec_yaml(first_key):
+    """The YAML block in PROJECT_SPEC.md (Section 20a) that starts with first_key."""
+    spec = (BACKEND_DIR.parent / "PROJECT_SPEC.md").read_text(encoding="utf-8")
+    [block] = [
+        block
+        for block in re.findall(r"```yaml\n(.*?)```", spec, re.S)
+        if block.startswith(first_key)
+    ]
+    return yaml.safe_load(block)
+
+
+@pytest.mark.parametrize(
+    ("path", "first_key"),
+    [(REGIONS_PATH, "defaults:"), (EMAIL_PROVIDERS_PATH, "free_email_domains:")],
+)
+def test_config_file_matches_the_spec_exactly(path, first_key):
+    # To change a value on purpose, change it in the spec too.
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == spec_yaml(first_key)
+
+
+def test_duplicate_region_block_is_rejected(tmp_path):
+    original = REGIONS_PATH.read_text(encoding="utf-8")
+    duplicate = """  ch:
+    name: Switzerland again
+    timezone: Europe/Zurich
+    send_window: null
+    workweek: null
+    page_keywords: []
+    role_keywords: []
+    compliance_notes: "x"
+    require_extra_confirm: false
+    sensitive_industries: []
+"""
+    path = tmp_path / "regions.yaml"
+    path.write_text(original + duplicate, encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"regions\.yaml: duplicate key 'ch'"):
+        load_regions(path)
+
+
+@pytest.mark.parametrize(
+    ("loader", "text", "key"),
+    [
+        (load_regions, "defaults: {page_keywords: [], page_keywords: []}", "page_keywords"),
+        (
+            load_email_providers,
+            "free_email_domains: [a.com]\nfree_email_domains: [b.com]",
+            "free_email_domains",
+        ),
+    ],
+)
+def test_duplicate_key_is_rejected_in_any_config_file(tmp_path, loader, text, key):
+    path = tmp_path / "config.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=f"duplicate key '{key}'"):
+        loader(path)
 
 
 @pytest.mark.parametrize("code", ["uae", "ch", "other"])

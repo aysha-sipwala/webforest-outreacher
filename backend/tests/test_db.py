@@ -1,11 +1,12 @@
 import re
+import shutil
 import sqlite3
 import uuid
 from contextlib import closing
 
 import pytest
 
-from app.db import connect, run_migrations, utc_now
+from app.db import MIGRATIONS_DIR, connect, run_migrations, utc_now
 
 # Spec Section 8, column for column. A "?" marks a nullable column.
 SCHEMA = {
@@ -46,6 +47,40 @@ ENUMS = {
     "email_sent send_blocked send_blocked_cap send_failed opt_out_detected opt_out_check_failed "
     "history_imported contact_deleted",
     ("replies", "classification"): "opt_out needs_review",
+}
+
+# Columns not listed here are TEXT (Section 20a: ids, enums, JSON, timestamps).
+INTEGER_COLUMNS = {
+    "audits": "pages_crawled pagespeed_mobile pagespeed_desktop",
+    "pages": "http_status h1_count word_count blocked",
+    "contacts": "rank",
+    "email_candidates": "rank",
+    "templates": "is_default",
+}
+
+BOOL_COLUMNS = [("pages", "blocked"), ("templates", "is_default")]
+
+OTHER_CHECKS = {
+    "contacts": [
+        "source_type = 'manual' OR (source_url IS NOT NULL AND source_snippet IS NOT NULL)"
+    ],
+}
+
+# (table, columns, unique), primary keys aside. None is the COALESCE(domain, '') expression.
+INDEXES = {
+    ("audits", ("domain",), False),
+    ("pages", ("audit_id",), False),
+    ("findings", ("audit_id",), False),
+    ("contacts", ("audit_id",), False),
+    ("email_candidates", ("audit_id",), False),
+    ("drafts", ("audit_id",), False),
+    ("event_log", ("audit_id",), False),
+    ("replies", ("audit_id",), False),
+    ("replies", ("gmail_message_id",), True),
+    ("suppression", ("value",), False),
+    ("suppression", ("value", "type"), True),
+    ("prior_contacts", ("domain",), False),
+    ("prior_contacts", ("email", None), True),
 }
 
 
@@ -92,13 +127,53 @@ def test_all_tables_exist(conn):
 
 
 @pytest.mark.parametrize("table", SCHEMA)
-def test_table_columns_and_nullability(conn, table):
-    expected = {name.rstrip("?"): name.endswith("?") for name in SCHEMA[table].split()}
+def test_table_columns_types_and_nullability(conn, table):
+    integers = INTEGER_COLUMNS.get(table, "").split()
+    expected = {
+        name.rstrip("?"): ("INTEGER" if name.rstrip("?") in integers else "TEXT", name[-1] == "?")
+        for name in SCHEMA[table].split()
+    }
     actual = {
-        column["name"]: not column["notnull"]
+        column["name"]: (column["type"], not column["notnull"])
         for column in conn.execute(f"PRAGMA table_info({table})").fetchall()
     }
     assert actual == expected
+
+
+def check_clauses(create_sql):
+    """The body of every CHECK (...) in a CREATE TABLE statement."""
+    sql = re.sub(r"--[^\n]*", "", create_sql)
+    for match in re.finditer(r"\bCHECK\s*\(", sql, re.IGNORECASE):
+        depth, end = 1, match.end()
+        while depth:
+            depth += {"(": 1, ")": -1}.get(sql[end], 0)
+            end += 1
+        yield " ".join(sql[match.end() : end - 1].split())
+
+
+def normalise_check(clause):
+    """Make the order of values in `col IN (...)` irrelevant."""
+    match = re.fullmatch(r"(\w+) IN \((.*)\)", clause)
+    if not match:
+        return clause
+    values = sorted(value.strip() for value in match[2].split(","))
+    return f"{match[1]} IN ({', '.join(values)})"
+
+
+@pytest.mark.parametrize("table", SCHEMA)
+def test_check_constraints_are_exactly_those_in_the_spec(conn, table):
+    expected = [
+        f"{column} IN ({', '.join(repr(value) for value in values.split())})"
+        for (enum_table, column), values in ENUMS.items()
+        if enum_table == table
+    ]
+    expected += [f"{column} IN (0, 1)" for bool_table, column in BOOL_COLUMNS if bool_table == table]
+    expected += OTHER_CHECKS.get(table, [])
+
+    create_sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", [table]).fetchone()[0]
+    actual = check_clauses(create_sql)
+
+    assert sorted(map(normalise_check, actual)) == sorted(map(normalise_check, expected))
 
 
 @pytest.mark.parametrize(("table", "column"), ENUMS)
@@ -120,14 +195,14 @@ def test_defaults(conn):
 
 
 def test_indexes(conn):
-    indexed = set()
+    actual = set()
     for table in SCHEMA:
         for index in conn.execute(f"PRAGMA index_list({table})").fetchall():
-            first = conn.execute(f"PRAGMA index_info({index['name']})").fetchone()
-            indexed.add((table, first["name"]))
-    expected = {("audits", "domain"), ("prior_contacts", "domain"), ("suppression", "value")}
-    expected |= {(table, "audit_id") for table, columns in SCHEMA.items() if "audit_id" in columns}
-    assert expected <= indexed
+            if index["origin"] == "pk":
+                continue
+            columns = conn.execute(f"PRAGMA index_info({index['name']})").fetchall()
+            actual.add((table, tuple(c["name"] for c in columns), bool(index["unique"])))
+    assert actual == INDEXES
 
 
 @pytest.mark.parametrize("source_type", ["site_page", "schema_jsonld", "search_result"])
@@ -225,6 +300,94 @@ def test_failed_migration_leaves_no_trace(tmp_path):
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master").fetchall()}
     assert tables == {"kept"}
+
+
+def with_second_migration(tmp_path, sql):
+    """A migrations folder holding the real 001 plus a test-only 002."""
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    shutil.copy(MIGRATIONS_DIR / "001_initial.sql", migrations)
+    (migrations / "002_change.sql").write_text(sql, encoding="utf-8")
+    return migrations
+
+
+def seed_audit_with_children(db_path):
+    with closing(connect(db_path)) as conn:
+        audit = insert(conn, "audits")
+        contact = insert(conn, "contacts", audit_id=audit)
+        for table in ["pages", "findings"]:
+            insert(conn, table, audit_id=audit)
+        insert(conn, "email_candidates", audit_id=audit, contact_id=contact)
+        insert(conn, "drafts", audit_id=audit, contact_id=contact, status="sent")
+        insert(conn, "replies", audit_id=audit)
+        conn.commit()
+
+
+def snapshot(db_path):
+    """Schema version, schema, and every row of every table."""
+    with closing(connect(db_path)) as conn:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        schema = {
+            tuple(row)
+            for row in conn.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
+        }
+        rows = {
+            table: [dict(row) for row in conn.execute(f"SELECT * FROM {table}").fetchall()]
+            for table in SCHEMA
+        }
+    return version, schema, rows
+
+
+def test_rebuilding_a_parent_table_keeps_every_child_row(db_path, tmp_path):
+    seed_audit_with_children(db_path)
+    with closing(connect(db_path)) as conn:
+        create_sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'audits'").fetchone()
+    # SQLite's recommended rebuild: new table, copy, drop the old one, rename.
+    rebuild = f"""{create_sql[0].replace("CREATE TABLE audits", "CREATE TABLE audits_new", 1)};
+        INSERT INTO audits_new SELECT * FROM audits;
+        DROP TABLE audits;
+        ALTER TABLE audits_new RENAME TO audits;
+        CREATE INDEX idx_audits_domain ON audits (domain);"""
+    _, _, rows_before = snapshot(db_path)
+
+    assert run_migrations(db_path, with_second_migration(tmp_path, rebuild)) == 2
+
+    _, _, rows_after = snapshot(db_path)
+    assert rows_after == rows_before
+    assert all(rows_after[table] for table in ["pages", "contacts", "drafts", "replies"])
+    # Foreign keys still work afterwards.
+    with closing(connect(db_path)) as conn:
+        conn.execute("DELETE FROM audits")
+        assert conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0] == 0
+
+
+RENAME_OLD_TABLE_FIRST = """
+    ALTER TABLE contacts RENAME TO contacts_old;
+    CREATE TABLE contacts AS SELECT * FROM contacts_old;
+    DROP TABLE contacts_old;
+"""
+
+
+@pytest.mark.parametrize(
+    ("sql", "has_rows", "message"),
+    [
+        ("DELETE FROM audits;", True, "has no matching row in audits"),
+        # Passes PRAGMA foreign_key_check when the child tables are empty.
+        (RENAME_OLD_TABLE_FIRST, False, "references missing table contacts_old"),
+        (RENAME_OLD_TABLE_FIRST, True, "references missing table contacts_old"),
+    ],
+)
+def test_migration_that_breaks_foreign_keys_is_rolled_back(
+    db_path, tmp_path, sql, has_rows, message
+):
+    if has_rows:
+        seed_audit_with_children(db_path)
+    before = snapshot(db_path)
+
+    with pytest.raises(RuntimeError, match=message):
+        run_migrations(db_path, with_second_migration(tmp_path, sql))
+
+    assert snapshot(db_path) == before
 
 
 @pytest.mark.parametrize("names", [["002_late.sql"], ["001_a.sql", "001_b.sql"], ["1_a.sql"]])

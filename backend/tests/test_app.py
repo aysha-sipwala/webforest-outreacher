@@ -1,9 +1,15 @@
+import contextlib
+import runpy
+import threading
+import time
+
 import pytest
+import uvicorn
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.config import ConfigError, Settings
-from app.main import HOST, create_app
+from app.main import create_app
 
 FRONTEND = "http://localhost:3000"
 FOREIGN = "http://evil.example"
@@ -28,15 +34,87 @@ def test_app_name_comes_from_config(tmp_path):
     assert app.title == "from-config"
 
 
-def test_default_host_is_loopback():
-    assert HOST == "127.0.0.1"
+@pytest.mark.filterwarnings("ignore:.*found in sys.modules:RuntimeWarning")
+def test_server_binds_to_loopback_only(app, monkeypatch):
+    """Runs `python -m app.main`, then really starts the server it configured."""
+    captured = []
+    real_run = uvicorn.Server.run
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets=None: captured.append(self))
+    # uvicorn.run exits if its server didn't start, which the stand-in never does.
+    with contextlib.suppress(SystemExit):
+        runpy.run_module("app.main", run_name="__main__")
+    [server] = captured
+    assert server.config.port == 8000
+
+    server.config.app = app  # temporary database and test settings
+    server.config.port = 0  # any free port, so a running dev server doesn't clash
+    thread = threading.Thread(target=real_run, args=(server,), daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started and thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert server.started
+        addresses = {
+            sock.getsockname()[0] for listener in server.servers for sock in listener.sockets
+        }
+        assert addresses == {"127.0.0.1"}
+    finally:
+        server.should_exit = True
+        thread.join(10)
 
 
 def test_unknown_default_region_stops_startup(tmp_path):
-    app = create_app(Settings(_env_file=None, default_region="nowhere"), data_dir=tmp_path)
+    settings = Settings(_env_file=None, sender_name="Test Sender", default_region="nowhere")
     with pytest.raises(ConfigError, match="nowhere"):
+        with TestClient(create_app(settings, data_dir=tmp_path)):
+            pass
+
+
+@pytest.mark.parametrize("env_file_text", ["", "SENDER_NAME=\n", 'SENDER_NAME="   "\n'])
+def test_missing_or_empty_sender_name_stops_startup(tmp_path, env_file_text):
+    env_file = tmp_path / ".env"
+    env_file.write_text(env_file_text, encoding="utf-8")
+    app = create_app(Settings(_env_file=env_file), data_dir=tmp_path / "data")
+    with pytest.raises(ConfigError, match="SENDER_NAME is missing or empty"):
         with TestClient(app):
             pass
+    assert not (tmp_path / "data").exists()
+
+
+def _add_crashing_route(app):
+    @app.get("/_test/crash")
+    def crash():
+        raise RuntimeError("private detail")
+
+
+def _cors_headers(response):
+    return {
+        name: value
+        for name, value in response.headers.items()
+        if name.startswith("access-control-") or name == "vary"
+    }
+
+
+def test_crash_response_has_the_same_cors_headers_as_a_normal_one(app, client):
+    _add_crashing_route(app)
+    normal = client.get("/health", headers={"Origin": FRONTEND})
+    crashed = client.get("/_test/crash", headers={"Origin": FRONTEND})
+
+    assert crashed.status_code == 500
+    assert crashed.json()["error"]["code"] == "internal_error"
+    assert crashed.headers["access-control-allow-origin"] == FRONTEND
+    assert _cors_headers(crashed) == _cors_headers(normal)
+
+    foreign = client.get("/_test/crash", headers={"Origin": FOREIGN})
+    assert "access-control-allow-origin" not in foreign.headers
+
+
+def test_crash_still_reaches_the_server_log(app):
+    _add_crashing_route(app)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as raising_client:
+        with pytest.raises(RuntimeError, match="private detail"):
+            raising_client.get("/_test/crash")
 
 
 def test_cors_allows_the_frontend(client):

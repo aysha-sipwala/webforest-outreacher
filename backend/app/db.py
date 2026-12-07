@@ -42,24 +42,55 @@ def _find_migrations(migrations_dir: Path) -> list[tuple[int, Path]]:
     return found
 
 
+def _check_foreign_keys(conn: sqlite3.Connection, migration: str) -> None:
+    tables = [
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    ]
+    known = {name.lower() for name in tables}
+    # foreign_key_check misses a reference to a dropped table while the child is empty.
+    problems = [
+        f"{table} references missing table {key['table']}"
+        for table in tables
+        for key in conn.execute(f'PRAGMA foreign_key_list("{table}")').fetchall()
+        if key["table"].lower() not in known
+    ]
+    problems += [
+        f"{row['table']} row {row['rowid']} has no matching row in {row['parent']}"
+        for row in conn.execute("PRAGMA foreign_key_check").fetchall()
+    ]
+    if problems:
+        raise RuntimeError(
+            f"Migration {migration} breaks foreign keys and was rolled back: "
+            + "; ".join(problems[:5])
+        )
+
+
 def run_migrations(db_path: Path = DB_PATH, migrations_dir: Path = MIGRATIONS_DIR) -> int:
     """Apply migrations newer than PRAGMA user_version. Returns the resulting version.
 
     Each file is applied in its own transaction, so a failing one leaves no trace.
     Migration files must not contain BEGIN or COMMIT.
+
+    Foreign keys are off while migrating, as SQLite requires for rebuilding a table:
+    with them on, dropping a parent table silently deletes its child rows. They are
+    checked before each commit instead. ON DELETE rules don't fire in a migration.
     """
     migrations = _find_migrations(migrations_dir)
     with closing(connect(db_path)) as conn:
+        # Must be set outside a transaction, or SQLite ignores it.
+        conn.execute("PRAGMA foreign_keys = OFF")
         current = conn.execute("PRAGMA user_version").fetchone()[0]
         for version, path in migrations:
             if version <= current:
                 continue
             sql = path.read_text(encoding="utf-8")
             try:
-                conn.executescript(
-                    f"BEGIN;\n{sql}\n;\nPRAGMA user_version = {version};\nCOMMIT;"
-                )
-            except sqlite3.Error:
+                conn.executescript(f"BEGIN;\n{sql}\n;")  # leaves the transaction open
+                _check_foreign_keys(conn, path.name)
+                conn.execute(f"PRAGMA user_version = {version}")
+                conn.commit()
+            except Exception:
                 conn.rollback()
                 raise
             current = version
