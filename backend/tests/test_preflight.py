@@ -16,6 +16,9 @@ from test_b0_tester import (
     run_once,
 )
 
+from app import preflight
+from app.config import ConfigError
+
 
 def assert_one_line(server):
     assert not server.started and server.process.returncode != 0, server.log
@@ -45,8 +48,22 @@ def break_with_a_bug(backend):
     path.write_text(code.replace(line, 'raise TypeError("first line\\nsecond line.")'), "utf-8")
 
 
+def add_migration(backend, sql):
+    (backend / "app" / "migrations" / "002_broken.sql").write_text(sql, "utf-8")
+
+
 def break_with_bad_migration_sql(backend):
-    (backend / "app" / "migrations" / "002_broken.sql").write_text("THIS IS NOT SQL;", "utf-8")
+    add_migration(backend, "THIS IS NOT SQL;")
+
+
+def break_with_duplicate_column(backend):
+    # "blocked" contains "locked": matching on words called this a locked database.
+    add_migration(backend, "ALTER TABLE pages ADD COLUMN blocked INTEGER;")
+
+
+def break_with_malformed_json(backend):
+    # "malformed" is also what SQLite says about a corrupt file.
+    add_migration(backend, "SELECT json('{not json');")
 
 
 @pytest.mark.parametrize(
@@ -54,8 +71,10 @@ def break_with_bad_migration_sql(backend):
     [
         (break_with_a_bug, "TypeError: first line second line"),
         (break_with_bad_migration_sql, 'OperationalError: near "THIS": syntax error'),
+        (break_with_duplicate_column, "OperationalError: duplicate column name: blocked"),
+        (break_with_malformed_json, "OperationalError: malformed JSON"),
     ],
-    ids=["code_bug", "bad_migration_sql"],
+    ids=["code_bug", "bad_migration_sql", "duplicate_column", "malformed_json"],
 )
 def test_unexpected_error_prints_one_line_and_logs_the_traceback(tmp_path, break_it, summary):
     backend = make_backend(tmp_path)
@@ -124,6 +143,74 @@ def test_damaged_page_inside_a_valid_database_is_refused(tmp_path):
 
     line = assert_one_line(run_once(backend))
     assert "database" in line and "Don't delete it" in line
+
+
+def test_damaged_index_is_refused(tmp_path):
+    """An index that no longer matches its table, which quick_check does not notice."""
+    backend, db = migrated_backend(tmp_path)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "INSERT INTO suppression VALUES ('1', 'a@example.com', 'email', 'manual', 'now')"
+        )
+        conn.commit()
+        # Redefine the index over another column without rebuilding its contents.
+        conn.execute("PRAGMA writable_schema = ON")
+        conn.execute(
+            "UPDATE sqlite_master SET sql = 'CREATE INDEX idx_suppression_value "
+            "ON suppression (reason)' WHERE name = 'idx_suppression_value'"
+        )
+        conn.commit()
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+
+    line = assert_one_line(run_once(backend))
+    assert "integrity check failed" in line and "idx_suppression_value" in line
+    assert "Restore a backup" in line
+
+
+def sqlite_error(name, message="some message"):
+    error = sqlite3.OperationalError(message)
+    if name:
+        error.sqlite_errorname = name
+    return error
+
+
+def fail_database_check_with(monkeypatch, error):
+    def fail(db_path):
+        raise error
+
+    monkeypatch.setattr(preflight, "check_database", fail)
+
+
+@pytest.mark.parametrize(
+    ("name", "fix"),
+    [
+        ("SQLITE_BUSY", "Close the other copy"),
+        ("SQLITE_BUSY_RECOVERY", "Close the other copy"),
+        ("SQLITE_LOCKED", "Close the other copy"),
+        ("SQLITE_READONLY", "Remove the read-only setting"),
+        ("SQLITE_READONLY_DBMOVED", "Remove the read-only setting"),
+        ("SQLITE_CORRUPT", "Restore a backup"),
+        ("SQLITE_CORRUPT_INDEX", "Restore a backup"),
+        ("SQLITE_NOTADB", "Restore a backup"),
+        ("SQLITE_CANTOPEN_ISDIR", "can be read and written"),
+        ("SQLITE_FULL", "Free some disk space"),
+        ("SQLITE_IOERR_SHORT_READ", "Check the disk"),
+    ],
+)
+def test_sqlite_errors_are_classified_by_name(monkeypatch, tmp_path, name, fix):
+    fail_database_check_with(monkeypatch, sqlite_error(name))
+    with pytest.raises(ConfigError, match=fix):
+        preflight._check_database(tmp_path / "app.db")
+
+
+@pytest.mark.parametrize("name", ["SQLITE_ERROR", "SQLITE_CONSTRAINT_CHECK", None])
+def test_the_words_in_the_message_do_not_classify(monkeypatch, tmp_path, name):
+    error = sqlite_error(name, "database is locked, readonly and malformed")
+    fail_database_check_with(monkeypatch, error)
+    with pytest.raises(sqlite3.OperationalError) as raised:
+        preflight._check_database(tmp_path / "app.db")
+    assert raised.value is error
 
 
 def test_startup_write_test_leaves_nothing_behind(tmp_path):

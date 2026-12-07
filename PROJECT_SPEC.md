@@ -835,3 +835,4 @@ Targets change often, so everything country-specific lives in `app/config_files/
 | KI-6 | 2026-12-07 | `foreign_key_check` covers the whole DB, so an orphan row from a manual edit would block the next migration with a misleading "Migration X breaks foreign keys" message. Fails safely. | Open, not fixed |
 | KI-7 | 2026-12-07 | Z1 must check that `start.ps1` runs uvicorn with `--host 127.0.0.1`; the loopback test only covers `python -m app.main`. | Open, check in Z1 |
 | KI-8 | 2026-12-07 | A refused CORS preflight returns plain text (such as `Disallowed CORS origin`) with 400, not the Section 9 error shape. Only the browser sees it; the request it guards is never sent. `test_refused_preflight_uses_the_one_error_shape` is marked expected-to-fail because of this. | Accepted, not fixed |
+| KI-9 | 2026-12-07 | Full test suite takes ~80-100s because preflight tests start real servers. | Open, not fixed |

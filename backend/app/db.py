@@ -19,6 +19,10 @@ class MigrationError(RuntimeError):
     """The migration files and the database don't fit together."""
 
 
+class DamagedDatabaseError(RuntimeError):
+    """PRAGMA integrity_check found problems."""
+
+
 def utc_now() -> str:
     """The one timestamp format used in every table."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -111,9 +115,11 @@ def check_database(db_path: Path = DB_PATH) -> int:
     """Migrate, and prove the database is sound and writable. Returns the schema version."""
     with closing(connect(db_path)) as conn:
         # Before migrating: don't alter a damaged file.
-        result = conn.execute("PRAGMA quick_check").fetchone()[0]
+        # Not quick_check: that skips whether indexes match their tables, and a stale
+        # suppression index would let a suppressed address through.
+        result = conn.execute("PRAGMA integrity_check").fetchone()[0]
         if result != "ok":
-            raise sqlite3.DatabaseError(f"database disk image is malformed ({result})")
+            raise DamagedDatabaseError(f"integrity check failed ({result})")
     version = run_migrations(db_path)
     with closing(connect(db_path)) as conn:
         try:

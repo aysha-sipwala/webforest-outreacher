@@ -12,19 +12,24 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.config import ConfigError, Region, Settings, load_email_providers, load_regions
-from app.db import DATA_DIR, MigrationError, check_database
+from app.db import DATA_DIR, DamagedDatabaseError, MigrationError, check_database
 
 _NOT_UTF8 = "backend/.env is not UTF-8 text. Open it in your editor and save it as UTF-8."
 
-# Text in SQLite's error message -> how to fix it.
+_CLOSE_OTHER_COPY = "Close the other copy of the app, or the tool that has the file open."
+_RESTORE_BACKUP = "Restore a backup. Don't delete it: it holds send history and suppressions."
+_CHECK_ACCESS = "Check that the file and its folder can be read and written."
+
+# SQLite's primary error name -> how to fix it. Any other error is unexpected.
 _DATABASE_FIXES = {
-    "locked": "Close the other copy of the app, or the tool that has the file open.",
-    "readonly": "Remove the read-only setting from the file.",
-    "not a database": "Restore a backup. Don't delete it: it holds send history and suppressions.",
-    "malformed": "Restore a backup. Don't delete it: it holds send history and suppressions.",
-    "unable to open": "Check that the file and its folder can be read and written.",
-    "disk is full": "Free some disk space.",
-    "disk I/O error": "Check the disk, and that no sync or antivirus tool is holding the file.",
+    "SQLITE_BUSY": _CLOSE_OTHER_COPY,
+    "SQLITE_LOCKED": _CLOSE_OTHER_COPY,
+    "SQLITE_READONLY": "Remove the read-only setting from the file.",
+    "SQLITE_CORRUPT": _RESTORE_BACKUP,
+    "SQLITE_NOTADB": _RESTORE_BACKUP,
+    "SQLITE_CANTOPEN": _CHECK_ACCESS,
+    "SQLITE_FULL": "Free some disk space.",
+    "SQLITE_IOERR": "Check the disk, and that no sync or antivirus tool is holding the file.",
 }
 
 
@@ -64,15 +69,16 @@ def _check_database(db_path: Path) -> int:
     try:
         return check_database(db_path)
     except sqlite3.Error as exc:
-        fix = next((fix for text, fix in _DATABASE_FIXES.items() if text in str(exc)), None)
+        # An extended name such as SQLITE_BUSY_RECOVERY shares its primary name's fix.
+        name = getattr(exc, "sqlite_errorname", "")
+        fix = _DATABASE_FIXES.get("_".join(name.split("_")[:2]))
         if fix is None:
             raise  # not a problem with the file, such as broken SQL in a migration
         raise ConfigError(f"Cannot use the database {db_path}: {exc}. {fix}") from None
+    except DamagedDatabaseError as exc:
+        raise ConfigError(f"Cannot use the database {db_path}: {exc}. {_RESTORE_BACKUP}") from None
     except OSError as exc:
-        raise ConfigError(
-            f"Cannot use the database {db_path}: {exc}. "
-            "Check that the file and its folder can be read and written."
-        ) from None
+        raise ConfigError(f"Cannot use the database {db_path}: {exc}. {_CHECK_ACCESS}") from None
     except MigrationError as exc:
         raise ConfigError(f"Cannot use the database {db_path}: {exc}") from None
 
