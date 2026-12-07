@@ -1,0 +1,40 @@
+# Country profiles (spec Sections 22a and 20a). Adding a country = adding one block.
+# The key is the region code. Quote codes YAML would read as true/false, e.g. "no" (Norway).
+# `defaults` keywords apply to every region; each region adds its own.
+defaults:
+  page_keywords: [about, team, our story, leadership, contact, founder]
+  role_keywords: [founder, co-founder, owner, ceo, managing director, md, director,
+                  principal, managing partner, general manager, marketing manager, head of]
+regions:
+  uae:
+    name: UAE
+    timezone: Asia/Dubai
+    send_window: {start: "09:00", end: "17:00"}
+    workweek: [mon, tue, wed, thu, fri]
+    page_keywords: ["من نحن", "اتصل بنا"]
+    role_keywords: [founder & ceo, clinic director, medical director]
+    compliance_notes: "UAE (checked 2026-12-07): identify yourself, give an easy opt-out and honour it immediately, make no misleading claims."
+    require_extra_confirm: false
+    sensitive_industries: []
+  ch:
+    name: Switzerland
+    timezone: Europe/Zurich
+    send_window: {start: "08:30", end: "17:00"}
+    workweek: [mon, tue, wed, thu, fri]
+    page_keywords: [Impressum, Über uns, Team, Kontakt, À propos, Équipe, Mentions légales, Chi siamo, Contatti, Note legali]
+    role_keywords: [Gründer, Gründerin, Inhaber, Inhaberin, Geschäftsführer, Geschäftsführerin,
+                    Geschäftsführung, Verantwortlich, Partner, Leitung, fondateur, fondatrice,
+                    propriétaire, directeur, directrice, gérant, fondatore, titolare, direttore]
+    compliance_notes: "Switzerland: anti-spam law (UWG Art. 3 o) applies. This email is individual, identifies you and has an opt-out."
+    require_extra_confirm: true
+    sensitive_industries: [law, lawyer, Anwalt, Anwälte, Rechtsanwalt, Kanzlei, avocat, avvocato, notary, Notar]
+  other:
+    name: Other
+    timezone: null
+    send_window: null
+    workweek: null
+    page_keywords: []
+    role_keywords: []
+    compliance_notes: "Check this country's anti-spam and data protection rules before sending."
+    require_extra_confirm: false
+    sensitive_industries: []

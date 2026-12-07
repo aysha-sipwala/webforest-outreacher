@@ -1,0 +1,22 @@
+# Secrets and local data (never commit)
+.env
+.env.*
+!.env.example
+backend/secrets/*
+!backend/secrets/.gitkeep
+backend/data/*
+!backend/data/.gitkeep
+/secrets/
+/data/
+client_secret*.json
+token.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+.next/

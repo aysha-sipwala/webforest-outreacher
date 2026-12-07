@@ -1,0 +1,10 @@
+# Only what ticket B0 uses. Later tickets add their own.
+fastapi==0.165.2
+uvicorn==0.55.0
+pydantic-settings==2.16.4
+PyYAML==6.0.4
+tzdata==2026.6  # time zones on Windows
+
+# Tests
+pytest==9.2.0
+httpx==0.29.0
