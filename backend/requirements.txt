@@ -1,10 +1,16 @@
-# Only what ticket B0 uses. Later tickets add their own.
+# Only what the finished tickets use. Later tickets add their own.
 fastapi==0.165.2
 uvicorn==0.55.0
 pydantic-settings==2.16.4
 PyYAML==6.0.4
 tzdata==2026.6  # time zones on Windows
 
+# Fetching and crawling (B1)
+httpx==0.29.0
+beautifulsoup4==4.15.0
+lxml==6.2.1
+Protego==0.7.0  # robots.txt, including * and $ rules
+idna==3.21  # domain names such as zürich.ch
+
 # Tests
 pytest==9.2.0
-httpx==0.29.0

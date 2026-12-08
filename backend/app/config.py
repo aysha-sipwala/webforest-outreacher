@@ -1,5 +1,6 @@
 """Settings from backend/.env, plus the YAML files in app/config_files/."""
 
+import re
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -20,6 +21,29 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 CONFIG_FILES_DIR = BACKEND_DIR / "app" / "config_files"
 REGIONS_PATH = CONFIG_FILES_DIR / "regions.yaml"
 EMAIL_PROVIDERS_PATH = CONFIG_FILES_DIR / "email_providers.yaml"
+
+# Crawl limits (spec Sections 3 and 17).
+MAX_PAGES = 15  # per site, including the homepage
+PAGE_TIMEOUT_SECONDS = 15
+SECONDS_BETWEEN_REQUESTS = 1.0
+MAX_REDIRECTS = 10
+MAX_PAGE_BYTES = 5_000_000
+# A page with scripts and fewer visible words than this may only be a JavaScript shell.
+JS_SHELL_MAX_WORDS = 50
+# TinyFish's text must add at least this many words (and double the count) to be used.
+JS_SHELL_MIN_GAIN_WORDS = 30
+# Legal-notice pages. Fetched first when the region's page_keywords list them.
+IMPRINT_KEYWORDS = ("impressum", "mentions légales", "note legali")
+# Links never followed: log-in, account and admin areas, logging out, and baskets. Each must
+# be a whole path segment (or query name or value), so /cartilage and /blog-outreach are
+# still crawled.
+SKIP_LINK_SEGMENTS = frozenset(
+    {
+        "login", "wp-login", "signin", "sign-in", "logout", "log-out", "signout",
+        "account", "my-account", "admin", "wp-admin",
+        "cart", "add-to-cart", "checkout",
+    }
+)
 
 
 class ConfigError(RuntimeError):
@@ -47,6 +71,17 @@ class Settings(BaseSettings):
     app_name: str = Field("[APP_NAME]", min_length=1)
     default_region: str = "uae"
     sender_name: str = ""
+    tinyfish_daily_limit: int = Field(500, ge=0)  # URLs per UTC day; 0 turns TinyFish off
+    crawl_time_budget_seconds: int = Field(90, ge=1)
+    crawler_contact_url: str = ""  # shown in the crawler's User-Agent
+
+    @field_validator("crawler_contact_url")
+    @classmethod
+    def _plain_web_address(cls, value: str) -> str:
+        value = value.strip()
+        if value and not (value.isascii() and re.fullmatch(r"https?://[^\s();<>\"]+", value)):
+            raise ValueError("must be a plain http:// or https:// address, or empty")
+        return value
 
     @field_validator("google_oauth_client_secrets_path", "gmail_token_path")
     @classmethod

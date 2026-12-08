@@ -24,6 +24,7 @@ import pytest
 from app.config import Settings
 
 APP_SOURCE = Path(__file__).resolve().parent.parent / "app"
+LATEST = len(list((APP_SOURCE / "migrations").glob("*.sql")))
 FRONTEND = "http://localhost:3000"
 SECRET = "SECRET-MARKER-7f3a"
 GOOD_ENV = f'SENDER_NAME="Test Sender"\nTINYFISH_API_KEY={SECRET}\nPAGESPEED_API_KEY={SECRET}\n'
@@ -212,7 +213,7 @@ def test_fresh_start_creates_data_folder_and_all_tables(tmp_path):
     _, db = migrated_backend(tmp_path)
     with closing(sqlite3.connect(db)) as conn:
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == LATEST
     assert names == set(TABLES)
 
 
@@ -282,7 +283,7 @@ def test_newer_database_is_refused_ki4(tmp_path):
     assert_clear_database_error(server)
     assert server.process.returncode != 0
     assert "schema version is 99" in server.log
-    assert "latest migration (1)" in server.log
+    assert f"latest migration ({LATEST})" in server.log
     assert db.read_bytes() == before  # left alone
 
 
@@ -433,7 +434,7 @@ ENUMS = {
     ("suppression", "reason"): "unsubscribed bounced manual",
     ("event_log", "event_type"): "audit_started audit_completed audit_failed fetch_fallback "
     "email_sent send_blocked send_blocked_cap send_failed opt_out_detected opt_out_check_failed "
-    "history_imported contact_deleted",
+    "history_imported contact_deleted crawl_time_budget_reached",
     ("replies", "classification"): "opt_out needs_review",
 }
 

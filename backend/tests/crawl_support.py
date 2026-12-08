@@ -1,0 +1,113 @@
+"""Fakes for the crawler tests. Nothing here opens a connection."""
+
+import socket
+from pathlib import Path
+
+import pytest
+
+from app.services.fetcher import FetchResult, PageFetcher
+
+FIXTURES = Path(__file__).parent / "fixtures" / "crawl"
+
+
+def fixture(name):
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a test tried to use the network: {args!r}")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+
+
+PUBLIC_IP = "93.184.216.34"
+
+
+def resolver(table=None):
+    """A fake DNS: names in `table` get those IPs, every other name a public one."""
+
+    def resolve(host, port):
+        answer = (table or {}).get(host, [PUBLIC_IP])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return resolve
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        assert seconds >= 0
+        self.now += seconds
+
+
+def page(text="<html><head><title>A page</title></head><body>Hello</body></html>", status=200,
+         content_type="text/html", headers=None):
+    return FetchResult("", status, content_type, text, headers or {})
+
+
+def linking(*hrefs, extra=""):
+    anchors = "".join(f'<a href="{href}">link</a>' for href in hrefs)
+    return page(f"<html><head><title>Home</title></head><body>{anchors}{extra}</body></html>")
+
+
+def redirect(to, status=301):
+    return FetchResult("", status, redirect_to=to)
+
+
+class FakeSite(PageFetcher):
+    """Answers from a dict of URL -> FetchResult or exception. Anything else is 404."""
+
+    name = "httpx"
+
+    def __init__(self, routes, clock, takes=0.25):
+        self.routes = routes
+        self.clock = clock
+        self.takes = takes
+        self.log = []  # (url, started, finished)
+
+    def fetch(self, url):
+        started = self.clock()
+        self.clock.now += self.takes
+        self.log.append((url, started, self.clock()))
+        answer = self.routes.get(url, page("Not found", 404))
+        if isinstance(answer, Exception):
+            raise answer
+        return FetchResult(url, answer.status, answer.content_type, answer.text, answer.headers,
+                           answer.redirect_to)
+
+    @property
+    def urls(self):
+        return [url for url, _, _ in self.log]
+
+    @property
+    def pages_requested(self):
+        return [url for url in self.urls if not url.endswith("/robots.txt")]
+
+
+class FakeTinyFish(PageFetcher):
+    name = "tinyfish"
+
+    def __init__(self, answer):
+        """`answer`: HTML, an exception, a FetchResult, or a function of the URL."""
+        self.answer = answer
+        self.urls = []
+
+    def fetch(self, url):
+        self.urls.append(url)
+        answer = self.answer(url) if callable(self.answer) else self.answer
+        if isinstance(answer, Exception):
+            raise answer
+        if isinstance(answer, FetchResult):
+            return answer
+        return FetchResult(url, text=answer, content_type="text/html", final_url=url)

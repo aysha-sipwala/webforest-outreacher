@@ -8,13 +8,15 @@ import pytest
 
 from app.db import MIGRATIONS_DIR, connect, run_migrations, utc_now
 
+LATEST = len(list(MIGRATIONS_DIR.glob("*.sql")))
+
 # Spec Section 8, column for column. A "?" marks a nullable column.
 SCHEMA = {
     "audits": "id input_url domain final_url? region company_name? default_outcome? status error? "
     "pages_crawled pagespeed_mobile? pagespeed_desktop? screenshot_desktop_path? "
     "screenshot_mobile_path? outreach_status created_at updated_at",
     "pages": "id audit_id url http_status? title? meta_description? h1_count? word_count? "
-    "fetched_via blocked raw_html_path? created_at",
+    "fetched_via blocked raw_html_path? created_at fetch_error? rendered_html_path?",
     "findings": "id audit_id category code severity page_url evidence email_label email_detail "
     "created_at",
     "contacts": "id audit_id full_name? first_name? role? source_type source_url? source_snippet? "
@@ -45,7 +47,7 @@ ENUMS = {
     ("suppression", "reason"): "unsubscribed bounced manual",
     ("event_log", "event_type"): "audit_started audit_completed audit_failed fetch_fallback "
     "email_sent send_blocked send_blocked_cap send_failed opt_out_detected opt_out_check_failed "
-    "history_imported contact_deleted",
+    "history_imported contact_deleted crawl_time_budget_reached",
     ("replies", "classification"): "opt_out needs_review",
 }
 
@@ -276,11 +278,11 @@ def test_running_migrations_twice_is_safe(db_path):
         audit = insert(conn, "audits")
         conn.commit()
 
-    assert run_migrations(db_path) == 1
-    assert run_migrations(db_path) == 1
+    assert run_migrations(db_path) == LATEST
+    assert run_migrations(db_path) == LATEST
 
     with closing(connect(db_path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == LATEST
         assert conn.execute("SELECT id FROM audits").fetchone()["id"] == audit
 
 
@@ -302,12 +304,11 @@ def test_failed_migration_leaves_no_trace(tmp_path):
     assert tables == {"kept"}
 
 
-def with_second_migration(tmp_path, sql):
-    """A migrations folder holding the real 001 plus a test-only 002."""
+def with_extra_migration(tmp_path, sql):
+    """A migrations folder holding the real ones plus a test-only one after them."""
     migrations = tmp_path / "migrations"
-    migrations.mkdir()
-    shutil.copy(MIGRATIONS_DIR / "001_initial.sql", migrations)
-    (migrations / "002_change.sql").write_text(sql, encoding="utf-8")
+    shutil.copytree(MIGRATIONS_DIR, migrations)
+    (migrations / f"{LATEST + 1:03d}_change.sql").write_text(sql, encoding="utf-8")
     return migrations
 
 
@@ -350,7 +351,7 @@ def test_rebuilding_a_parent_table_keeps_every_child_row(db_path, tmp_path):
         CREATE INDEX idx_audits_domain ON audits (domain);"""
     _, _, rows_before = snapshot(db_path)
 
-    assert run_migrations(db_path, with_second_migration(tmp_path, rebuild)) == 2
+    assert run_migrations(db_path, with_extra_migration(tmp_path, rebuild)) == LATEST + 1
 
     _, _, rows_after = snapshot(db_path)
     assert rows_after == rows_before
@@ -385,7 +386,7 @@ def test_migration_that_breaks_foreign_keys_is_rolled_back(
     before = snapshot(db_path)
 
     with pytest.raises(RuntimeError, match=message):
-        run_migrations(db_path, with_second_migration(tmp_path, sql))
+        run_migrations(db_path, with_extra_migration(tmp_path, sql))
 
     assert snapshot(db_path) == before
 
@@ -402,3 +403,25 @@ def test_badly_numbered_migrations_are_refused(tmp_path, names):
 
 def test_timestamp_format():
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", utc_now())
+
+
+def test_upgrading_an_existing_database_keeps_its_pages_and_events(tmp_path):
+    first_only = tmp_path / "migrations"
+    first_only.mkdir()
+    shutil.copy(MIGRATIONS_DIR / "001_initial.sql", first_only)
+    path = tmp_path / "app.db"
+    assert run_migrations(path, first_only) == 1
+    with closing(connect(path)) as conn:
+        page = insert(conn, "pages", url="https://example.com/")
+        event = insert(conn, "event_log", audit_id="a", event_type="email_sent", detail="{}")
+        before = dict(conn.execute("SELECT * FROM event_log WHERE id = ?", [event]).fetchone())
+        conn.commit()
+
+    assert run_migrations(path) == LATEST
+
+    with closing(connect(path)) as conn:
+        row = dict(conn.execute("SELECT * FROM pages WHERE id = ?", [page]).fetchone())
+    assert row["url"] == "https://example.com/"
+    assert row["fetch_error"] is None and row["rendered_html_path"] is None
+    with closing(connect(path)) as conn:
+        assert [dict(r) for r in conn.execute("SELECT * FROM event_log")] == [before]

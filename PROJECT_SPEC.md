@@ -5,7 +5,7 @@
 **Companion file:** `AGENT_PERSONAS.md` (persona prompts for every AI session).
 **Purpose of this document:** This is the single source of truth for every AI agent (Architect, Coder, Reviewer, Tester) working on this project. Any Claude Code / Codex / Windsurf session should read this file in full before writing or reviewing any code. If a task isn't described here, stop and ask rather than assume.
 
-> **Naming rule:** No product name has been chosen. Do not invent one. Use the constant `APP_NAME = "[APP_NAME]"` in `frontend/lib/constants.ts` (and `APP_NAME` in the backend `.env` for logs) everywhere a name would appear (page title, header, logs). Reviewers grep every diff for hardcoded name-like strings. Changing it later must be a one-line edit. "Webforest" is Aysha's business identity, not a product name: it may appear only in the seed template, `email_assets/` and `SENDER_NAME`.
+> **Naming rule:** No product name has been chosen. Do not invent one. Use the constant `APP_NAME = "[APP_NAME]"` in `frontend/lib/constants.ts` (and `APP_NAME` in the backend `.env` for logs) everywhere a name would appear (page title, header, logs). Reviewers grep every diff for hardcoded name-like strings. Changing it later must be a one-line edit. "Webforest" is Aysha's business identity, not a product name: it may appear only in the seed template, `email_assets/`, `SENDER_NAME` and `CRAWLER_CONTACT_URL`.
 
 ---
 
@@ -71,7 +71,7 @@ These apply to every feature, every agent, every ticket:
 | Backend | **FastAPI (Python)** | Same as Aysha's previous project, so the patterns carry over |
 | Frontend | **Next.js + TypeScript + Tailwind CSS** | Decided 2026-12-07 ("all the way in"). Same stack as Aysha's previous project, so the patterns and portfolio story carry over. Pages in Section 18a. |
 | Database | **SQLite** (one file, `data/app.db`) | Local, zero setup, easy to back up |
-| Page fetching | **TinyFish Fetch API** (primary) → **httpx** (fallback) | TinyFish Fetch is free per URL and returns clean HTML/Markdown, including JS-rendered pages. Fall back to plain httpx if TinyFish errors or a rate limit is hit. Behind a `PageFetcher` interface so either can be swapped. |
+| Page fetching | **httpx** (primary) → **TinyFish Fetch API** (fallback) | Changed 2026-12-07 (B1): TinyFish returns *cleaned* HTML, and the audits need the site's own. TinyFish is used **only** for a page that loads but is empty without JavaScript. It is **never** used for a blocked page or a bot check (Section 3, rule 7). Behind a `PageFetcher` interface. `pages.raw_html_path` only ever holds the site's own HTML; TinyFish text is at `pages.rendered_html_path`, and a tag missing from it proves nothing. |
 | Web search | **TinyFish Search API** | Free. Used only for finding the founder/decision-maker (Section 12). |
 | HTML parsing | BeautifulSoup4 + lxml | |
 | Page speed / mobile | **Google PageSpeed Insights API v5** | Free with an API key. Mobile + desktop strategy. |
@@ -84,7 +84,8 @@ These apply to every feature, every agent, every ticket:
 ### Cost model (confirmed 2026-12-07)
 - TinyFish Search and Fetch: **$0** per call, and they work even at a $0 wallet balance. Agent ($0.016/step) and Browser ($0.002/min) are **not used**.
 - Expected volume: 50 sites/day × ~15 pages ≈ 750 fetches/day, plus ~2–3 searches per site.
-- ✅ **Limits confirmed from Aysha's TinyFish dashboard (Hobby tier, 2026-12-07):** Search **30/min, free**; Fetch **150 URLs/min, free**; Agent 2 at once, $0.016/step (**not used**). The dashboard shows only per-minute limits, no daily cap. One site (about 15 pages + 2 searches) is far under these, so v1 needs no throttling beyond the polite per-site crawl delay. If TinyFish returns a rate-limit error (429), wait and retry once, then fall back to httpx.
+- ✅ **Limits confirmed from Aysha's TinyFish dashboard (Hobby tier, 2026-12-07):** Search **30/min, free**; Fetch **150 URLs/min, free**; Agent 2 at once, $0.016/step (**not used**). v1 needs no throttling beyond the polite per-site crawl delay. If TinyFish errors or returns 429, wait and retry once, then use httpx only for the rest of that audit.
+- **Daily limit (TinyFish Fetch docs, read 2026-12-07; the dashboard doesn't show it):** Fetch is free up to **1,000 URLs per day**. Beyond that it is charged to the wallet if wallet spending is enabled, so keep wallet spending **off**. The app counts the URLs it sends to TinyFish each UTC day and stops at `TINYFISH_DAILY_LIMIT` (default 500), using httpx only for the rest of the day. The count only covers this app, not other use of the same key.
 - **TinyEnrich (company profile from a name or domain) is listed as free on both tiers.** Evaluate it in ticket B4 as an extra source for company name / founder / company details. Only use it if its output includes a source we can store (Section 3, rule 2).
 - Wallet balance ($11.71) is kept for later. Builder tier is not needed for v1.
 - PageSpeed Insights: free with an API key.
@@ -94,6 +95,9 @@ These apply to every feature, every agent, every ticket:
 ### Secrets (`.env`, never committed)
 ```
 TINYFISH_API_KEY=
+TINYFISH_DAILY_LIMIT=500
+CRAWL_TIME_BUDGET_SECONDS=90
+CRAWLER_CONTACT_URL=https://www.webforest.agency
 PAGESPEED_API_KEY=
 GOOGLE_OAUTH_CLIENT_SECRETS_PATH=secrets/client_secret.json
 GMAIL_TOKEN_PATH=secrets/token.json
@@ -153,7 +157,7 @@ All IDs are UUID4 strings generated in Python. All timestamps are UTC ISO string
 - `created_at`, `updated_at`
 
 ### `pages`
-- `id`, `audit_id` (fk), `url`, `http_status` (nullable), `title` (nullable), `meta_description` (nullable), `h1_count` (nullable), `word_count` (nullable), `fetched_via` (`tinyfish`|`httpx`), `blocked` (bool, default false), `raw_html_path` (nullable; the HTML is stored on disk, not in DB), `created_at`
+- `id`, `audit_id` (fk), `url`, `http_status` (nullable), `title` (nullable), `meta_description` (nullable), `h1_count` (nullable), `word_count` (nullable), `fetched_via` (`tinyfish`|`httpx`), `blocked` (bool, default false), `raw_html_path` (nullable; the HTML is stored on disk, not in DB), `created_at`, `fetch_error` (nullable: why there is no content), `rendered_html_path` (nullable: TinyFish's cleaned copy of a JavaScript page). Paths are relative to `data/`.
 
 ### `findings`
 - `id`, `audit_id` (fk)
@@ -199,7 +203,7 @@ All IDs are UUID4 strings generated in Python. All timestamps are UTC ISO string
 - `id`, `value` (email or domain, lowercase), `type` (`email`|`domain`), `reason` (`unsubscribed`, `bounced`, `manual`), `created_at`
 
 ### `event_log`
-- `id`, `audit_id` (nullable), `draft_id` (nullable), `event_type` (enum: `audit_started`, `audit_completed`, `audit_failed`, `fetch_fallback`, `email_sent`, `send_blocked`, `send_blocked_cap`, `send_failed`, `opt_out_detected`, `opt_out_check_failed`, `history_imported`, `contact_deleted`), `detail` (JSON, nullable), `created_at`
+- `id`, `audit_id` (nullable), `draft_id` (nullable), `event_type` (enum: `audit_started`, `audit_completed`, `audit_failed`, `fetch_fallback`, `email_sent`, `send_blocked`, `send_blocked_cap`, `send_failed`, `opt_out_detected`, `opt_out_check_failed`, `history_imported`, `contact_deleted`, `crawl_time_budget_reached`), `detail` (JSON, nullable), `created_at`
 
 ### `prior_contacts` (imported from the Apps Script, Section 15b)
 - `id`, `email` (lowercase), `domain` (nullable, indexed: the website domain, Section 15b), `company_name` (nullable), `status_text`, `sent_at` (nullable), `created_at`. Unique on (`email`, `domain`), with a null domain counting as one value.
@@ -208,7 +212,7 @@ All IDs are UUID4 strings generated in Python. All timestamps are UTC ISO string
 - `id`, `gmail_message_id` (unique), `gmail_thread_id`, `from_email`, `audit_id` (fk, nullable), `classification` (enum: `opt_out`, `needs_review`), `received_at`, `resolved_at` (nullable), `created_at`. No message text is stored.
 
 ### `app_state`
-- `key` (pk, text; the one exception to UUID ids), `value`, `updated_at`. Holds `last_optout_check_at` (last successful check).
+- `key` (pk, text; the one exception to UUID ids), `value`, `updated_at`. Holds `last_optout_check_at` (last successful check) and `tinyfish_fetches_<YYYY-MM-DD>` (URLs sent to TinyFish that UTC day).
 
 ## 9. API routes
 
@@ -565,8 +569,15 @@ This logic is the core "agentic" part. Aysha should be able to explain and rebui
 | Failure | Behaviour |
 |---|---|
 | URL unreachable / DNS fails / timeout (15s per page) | Audit `failed` with a clear message ("Site didn't respond within 15s") |
-| Site blocks crawler (403/429/Cloudflare challenge) | Try httpx fallback once; if still blocked, mark the pages blocked and continue with what's available; if the homepage itself can't be fetched, fail the audit |
-| TinyFish error / rate limit | Fall back to httpx for the rest of that audit; log the event |
+| Site blocks crawler (403/429/Cloudflare or other bot check) | Don't try to get past it (Section 3, rule 7): no other fetcher. Record the page as blocked, skip it and continue; if the homepage is blocked, fail the audit |
+| robots.txt can't be read: 429 or 5xx, or it redirects somewhere we never fetch (another domain, social site, local or IP address, login/account/admin/basket path) | Treat the site as disallowed: don't crawl, and fail the audit with a clear message. (Other 4xx means there are no rules) |
+| A hostname resolves to a loopback, private, link-local or reserved IP | Don't connect, for pages or robots.txt. Record why; if it's the homepage, fail the audit |
+| A page redirects (any hop) to another domain, a social site, a local or private address, or a login/account/admin/basket/file path | Don't request the target. Stop that page and continue; for a skipped path, record a `fetch_error`. If it's the homepage, fail the audit |
+| Page loads but is empty without JavaScript | Fetch it through TinyFish |
+| TinyFish error / rate limit | Retry once, then use httpx only for the rest of that audit; log the event |
+| TinyFish daily limit reached | Use httpx only; log the event |
+| Crawl longer than `CRAWL_TIME_BUDGET_SECONDS` (default 90) | Start no new pages, keep what was collected, log the event. A page already being fetched finishes, and the homepage is always fetched (except below) |
+| robots.txt sets a `Crawl-delay` | Honour it in full, never under 1s. The crawl time budget limits the total: a page isn't started if its wait would reach the budget. If one wait is longer than the whole budget, don't crawl: fail the audit with a message saying so |
 | PageSpeed API error / timeout (60s) | Skip PSI-based findings; mark them "not measured" (don't invent scores); audit still completes |
 | Playwright screenshot fails | Continue without the screenshot |
 | Gmail token expired | "Reconnect Gmail" banner; send returns 401 with a clear message |
@@ -836,3 +847,9 @@ Targets change often, so everything country-specific lives in `app/config_files/
 | KI-7 | 2026-12-07 | Z1 must check that `start.ps1` runs uvicorn with `--host 127.0.0.1`; the loopback test only covers `python -m app.main`. | Open, check in Z1 |
 | KI-8 | 2026-12-07 | A refused CORS preflight returns plain text (such as `Disallowed CORS origin`) with 400, not the Section 9 error shape. Only the browser sees it; the request it guards is never sent. `test_refused_preflight_uses_the_one_error_shape` is marked expected-to-fail because of this. | Accepted, not fixed |
 | KI-9 | 2026-12-07 | Full test suite takes ~80-100s because preflight tests start real servers. | Open, not fixed |
+| KI-10 | 2026-12-07 | A failed integrity check says 'restore a backup', but an older backup may lose recent sends and opt-outs; for index damage, REINDEX is usually safe. Improve the message/recovery before B8. | Open, fix before B8 |
+| KI-11 | 2026-12-07 | (For B6) Dedupe must use the registrable domain (e.g. example.com for blog.example.com) so one business isn't emailed twice. | Open, for B6 |
+| KI-12 | 2026-12-07 | (B1 review B2) Bot-check detection is marker-based; an unfamiliar bot check could still reach TinyFish. | Open. Add markers as they are found |
+| KI-13 | 2026-12-07 | (For B6) `crawl_site` raises `CrawlError` for expected failures, but other exceptions are possible (e.g. the database can't be opened). B6 must catch all exceptions from `crawl_site`, so no audit is left stuck as running. | Open, for B6 |
+| KI-14 | 2026-12-07 | (B1 review) Before using TinyFish, only redirects written in the page are seen (meta refresh, inline script). One in an external `.js` file or built at run time is not, so TinyFish could follow it, even to a social site. A result that ends off the site is thrown away. | Open, not fixed |
+| KI-15 | 2026-12-07 | (B1 review) A hostname's IPs are checked, then httpx looks the name up again to connect. A DNS server that changes its answer in between (DNS rebinding) could get a private address through. Needs a deliberately hostile site. Fix would be connecting to the checked IP. | Open, not fixed |

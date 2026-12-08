@@ -49,7 +49,9 @@ def break_with_a_bug(backend):
 
 
 def add_migration(backend, sql):
-    (backend / "app" / "migrations" / "002_broken.sql").write_text(sql, "utf-8")
+    migrations = backend / "app" / "migrations"
+    number = len(list(migrations.glob("*.sql"))) + 1  # after the real ones
+    (migrations / f"{number:03d}_broken.sql").write_text(sql, "utf-8")
 
 
 def break_with_bad_migration_sql(backend):
