@@ -81,6 +81,9 @@ def test_page_key():
         ("https://acme.ae/x/%2e%2E/private", "/private"),
         ("https://acme.ae/x/.%2e/private", "/private"),
         ("https://acme.ae/x\\..\\private", "/private"),
+        ("\\private", "/private"),
+        ("https:\\\\acme.ae\\private", "/private"),
+        ("\\a\\b?path=c\\d", "/a/b?path=c\\d"),
         ("//acme.ae/../../private", "/private"),
         ("https://acme.ae/a/b/..", "/a/"),
         ("https://acme.ae/a/.", "/a/"),
@@ -118,4 +121,5 @@ def test_ipv6_addresses_keep_their_brackets():
 
 def test_public_addresses():
     assert all(is_public_address(a) for a in ["8.8.8.8", "2606:4700::1111"])
-    assert not any(is_public_address(a) for a in ["127.0.0.1", "fe80::1%3", "192.0.2.1"])
+    private = ["127.0.0.1", "fe80::1%3", "192.0.2.1", "4000::1"]
+    assert not any(is_public_address(a) for a in private)

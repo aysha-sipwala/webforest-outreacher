@@ -34,14 +34,17 @@ JS_SHELL_MAX_WORDS = 50
 JS_SHELL_MIN_GAIN_WORDS = 30
 # Legal-notice pages. Fetched first when the region's page_keywords list them.
 IMPRINT_KEYWORDS = ("impressum", "mentions légales", "note legali")
-# Links never followed: log-in, account and admin areas, logging out, and baskets. Each must
+# Never requested: log-in, account and admin areas, logging out, and baskets. Each must
 # be a whole path segment (or query name or value), so /cartilage and /blog-outreach are
 # still crawled.
 SKIP_LINK_SEGMENTS = frozenset(
     {
         "login", "wp-login", "signin", "sign-in", "logout", "log-out", "signout",
         "account", "my-account", "admin", "wp-admin",
-        "cart", "add-to-cart", "checkout",
+        "cart", "add-to-cart", "checkout", "basket",
+        "anmelden", "konto", "mein-konto", "warenkorb", "kasse",  # German
+        "connexion", "mon-compte", "panier",  # French
+        "accedi", "il-mio-account", "carrello",  # Italian
     }
 )
 

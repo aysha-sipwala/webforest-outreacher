@@ -33,6 +33,7 @@ class ParsedPage:
     has_script: bool
     links: tuple[Link, ...]
     redirects: tuple[str, ...]  # where a meta refresh or inline script would send a browser
+    readable_text: str  # what a visitor can read, <noscript> included; no script or title
 
 
 def _clean(text: str) -> str | None:
@@ -86,7 +87,11 @@ def parse_page(html: str, url: str) -> ParsedPage:
 
     title = _clean(title_tag.get_text()) if title_tag else None
     description = _clean(meta.get("content") or "") if meta else None
-    for tag in soup(["script", "style", "noscript", "template", "svg", "title"]):
+    for tag in soup(["script", "style", "template", "svg", "title"]):
+        tag.decompose()
+    # <noscript> is what a client without JavaScript, like ours, is shown.
+    readable_text = soup.get_text(" ")
+    for tag in soup("noscript"):
         tag.decompose()
     return ParsedPage(
         title=title,
@@ -96,4 +101,5 @@ def parse_page(html: str, url: str) -> ParsedPage:
         has_script=has_script,
         links=tuple(links),
         redirects=redirects,
+        readable_text=readable_text,
     )

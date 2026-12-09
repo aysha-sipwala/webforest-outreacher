@@ -83,7 +83,7 @@ def is_public_address(address: str) -> bool:
 
 def _resolve_dots(path: str) -> str:
     """Apply "." and ".." (also written %2e), so what is checked is what is requested."""
-    segments = path.replace("\\", "/").split("/")[1:]
+    segments = path.split("/")[1:]
     kept: list[str] = []
     for number, segment in enumerate(segments, start=1):
         dots = segment.lower().replace("%2e", ".")
@@ -154,6 +154,9 @@ def absolute_url(base: str, href: str) -> str | None:
     href = (href or "").strip()
     if not href or href.startswith("#") or len(href) > MAX_URL_LENGTH:
         return None
+    # As browsers do: before the query, a backslash is a forward slash.
+    end = re.search(r"[?#]|$", href).start()
+    href = href[:end].replace("\\", "/") + href[end:]
     try:
         parts = urlsplit(urljoin(base, href))
         if parts.scheme not in ("http", "https") or not parts.hostname:

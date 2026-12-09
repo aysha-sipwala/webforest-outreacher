@@ -505,7 +505,7 @@ def test_a_page_redirect_to_a_local_or_ip_address_is_refused(run, target):
 
 CLOSED = ["/login", "/en/sign-in/", "/signin.php", "/account", "/my-account/orders", "/admin",
           "/wp-admin/", "/logout", "/cart", "/checkout?step=1", "/?action=login",
-          "/brochure.pdf"]
+          "/brochure.pdf", "/%61dmin", "/de/mein-konto", "/panier", "/carrello"]
 
 
 @pytest.mark.parametrize("target", CLOSED)
@@ -560,14 +560,57 @@ def test_a_redirect_to_a_host_that_resolves_privately_is_not_connected_to(run):
     assert asked == ["/robots.txt", "/", "/portal"]
 
 
+def moved_to(domain):
+    return f"acme.ae redirects to {domain}. Run the audit on {domain} instead."
+
+
 @pytest.mark.parametrize(
-    "target",
-    ["https://elsewhere.com/robots.txt", "https://acme.ae.evil.com/robots.txt",
-     "https://acme.ae/login", "/wp-admin/robots.txt"],
+    ("target", "domain"),
+    [("https://elsewhere.com/robots.txt", "elsewhere.com"),
+     ("https://www.new-name.ae/", "new-name.ae"),
+     ("https://acme.ae.evil.com/robots.txt", "acme.ae.evil.com")],
 )
-def test_a_robots_redirect_off_the_domain_or_to_a_closed_area_means_stay_out(run, target):
+def test_a_robots_redirect_to_another_domain_says_to_audit_that_one(run, target, domain):
+    assert run.fails({HOME + "robots.txt": redirect(target), HOME: page()}) == moved_to(domain)
+    assert run.site.urls == [HOME + "robots.txt"]
+    assert run.rows() == []
+
+
+def test_a_homepage_redirect_to_another_domain_says_to_audit_that_one(run):
+    assert run.fails({HOME: redirect("https://www.new-name.ae/en")}) == moved_to("new-name.ae")
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_a_site_that_moved_every_path_says_to_audit_the_new_domain(run, status):
+    asked = []
+
+    def handler(request):
+        asked.append(str(request.url))
+        moved = f"https://new-name.ae{request.url.raw_path.decode('ascii')}"
+        return httpx.Response(status, headers={"Location": moved})
+
+    http = HttpxFetcher("test", transport=httpx.MockTransport(handler), resolve=resolver())
+    assert run.fails({}, http=http) == moved_to("new-name.ae")
+    assert asked == [HOME + "robots.txt"]  # nothing is requested from the new domain
+
+
+@pytest.mark.parametrize("target", ["https://acme.ae/login", "/wp-admin/robots.txt"])
+def test_a_robots_redirect_to_a_closed_area_means_stay_out(run, target):
     message = run.fails({HOME + "robots.txt": redirect(target), HOME: page()})
     assert "robots.txt redirects to " in message
+    assert run.site.urls == [HOME + "robots.txt"]
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["mailto:admin@acme.ae", "ftp://acme.ae/robots.txt", "https://user:pw@acme.ae/robots.txt",
+     "http://[broken", "#top"],
+)
+def test_a_robots_redirect_to_an_unusable_address_means_stay_out(run, target):
+    assert run.fails({HOME + "robots.txt": redirect(target), HOME: page()}) == (
+        "acme.ae's robots.txt redirects to an unusable address, which is never fetched, "
+        "so nothing was crawled."
+    )
     assert run.site.urls == [HOME + "robots.txt"]
 
 
@@ -750,6 +793,30 @@ def test_an_unexpected_error_on_the_homepage_is_a_crawl_error(run, monkeypatch):
     assert run.fails({HOME: page()}) == "Couldn't read acme.ae's homepage (RecursionError)."
 
 
+def test_look_alikes_of_the_foreign_skip_words_are_still_crawled(run):
+    wanted = ["basketball", "krankenkasse", "kontakt", "kontoeroeffnung", "anmeldung",
+              "panier-garni", "connexions-locales", "carrelli-elevatori", "accedi-ai-corsi"]
+    run({HOME: linking(*[f"/{path}" for path in wanted])}
+        | {HOME + path: page() for path in wanted})
+    assert sorted(run.site.pages_requested[1:]) == sorted(HOME + path for path in wanted)
+
+
+# --- backslashes ------------------------------------------------------------
+
+
+def test_backslashes_are_read_as_slashes_and_checked_against_robots(run):
+    links = ["\\private", "\\\\acme.ae\\private", "..\\private", "\\about"]
+    http, asked = served({
+        "/robots.txt": (200, {}, b"User-agent: *\nDisallow: /private\n"),
+        "/": html_page('<base href="https://acme.ae/en/">'
+                       + "".join(f'<a href="{href}">x</a>' for href in links)),
+        "/about": html_page("About"),
+    })
+    result = run({}, http=http)
+    assert asked == ["/robots.txt", "/", "/about"]
+    assert result.skipped == [(HOME + "private", "robots")]
+
+
 # --- skipped links ----------------------------------------------------------
 
 
@@ -761,7 +828,10 @@ def test_skip_filters_match_whole_segments_only(run):
     unwanted = ["cart", "shop/cart/", "Checkout", "logout", "log-out.aspx", "signout",
                 "wp-login.php", "wp-admin/index.php", "?add-to-cart=3", "?action=logout",
                 "index.php?route=checkout/cart", "login", "en/login.php", "signin", "Sign-In/",
-                "account", "my-account/orders", "admin", "admin/users", "?action=login"]
+                "account", "my-account/orders", "admin", "admin/users", "?action=login",
+                "%61dmin", "%61dmin/users", "my%2Daccount", "basket", "de/Warenkorb", "kasse",
+                "mein-konto", "konto/", "anmelden.html", "fr/panier", "mon-compte", "connexion",
+                "it/carrello", "il-mio-account", "accedi"]
     routes = {HOME: linking(*[f"/{path}" for path in wanted + unwanted])}
     run(routes | {HOME + path: page() for path in wanted})
     assert sorted(run.site.pages_requested[1:]) == sorted(HOME + path for path in wanted)
@@ -914,6 +984,11 @@ BLOCKS = {
     "one_moment": thin("<h1>One moment, please...</h1>"),
     "verify_browser": thin("<p>Please wait while we verify your browser.</p>"),
     "unavailable_503": thin("<p>One moment, please...</p>", 503),
+    "noscript_wording": thin("<noscript>Enable JavaScript and cookies to continue</noscript>"),
+    "split_by_tags": thin("<p>Please wait while your <em>request</em> is<br>being verified</p>"),
+    "title_phrase": page(
+        "<html><head><title>Checking your browser - acme</title><script></script></head></html>"
+    ),
 }
 
 
@@ -957,6 +1032,25 @@ def test_a_title_that_only_starts_like_a_bot_check_is_not_a_block(run):
             + "word " * 80 + "</body></html>")
     run({HOME: page(html)})
     assert run.rows()[0]["blocked"] == 0
+
+
+IN_SCRIPT_ONLY = [
+    "Checking your browser", "One moment, please...", "Please verify you are human",
+    "Please wait while your request is being verified", "Making sure you're not a bot!",
+    "Just a moment", "Enable JavaScript and cookies to continue",
+]
+
+
+@pytest.mark.parametrize("phrase", IN_SCRIPT_ONLY)
+def test_a_phrase_inside_a_script_is_not_a_bot_check(run, phrase):
+    app = thin(f'<script>var messages = {{ loading: "{phrase}" }};</script>'
+               f"<template><p>{phrase}</p></template><style>/* {phrase} */</style>")
+    tinyfish = FakeTinyFish(RENDERED)
+    run({HOME: app}, tinyfish=tinyfish)
+
+    [home] = run.rows()
+    assert (home["blocked"], home["fetched_via"]) == (0, "tinyfish")
+    assert tinyfish.urls == [HOME]
 
 
 @pytest.mark.parametrize(

@@ -22,7 +22,6 @@ import time
 import uuid
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
-from html import unescape
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -75,16 +74,20 @@ _BOT_CHECK_TITLES = (
     "please wait while your request is being verified",
     "please wait while we verify your browser",
 )
-# Other bot checks look like an empty JavaScript page, so these are only looked for
-# in a page with few words. Form widgets such as reCAPTCHA are deliberately not here.
-_BOT_CHECK_MARKERS = (
+# Other bot checks look like an empty JavaScript page, so the two lists below are only
+# looked for in a page with few words. Form widgets such as reCAPTCHA are deliberately
+# not here. These are addresses and names in the code, found anywhere in the HTML:
+_BOT_CHECK_CODE = (
     "captcha-delivery.com",  # DataDome
     "_incapsula_resource",  # Imperva
     "sucuri_cloudproxy",
     "sgcaptcha",  # SiteGround
     "awswaf",
     "px-captcha",
-    "<title>just a moment",
+)
+# Wording, found only in the title or the text a visitor reads: an ordinary app may
+# carry these sentences inside a script.
+_BOT_CHECK_PHRASES = (
     "checking your browser",
     "verify you are human",
     "verifying you are human",
@@ -190,18 +193,21 @@ def _is_blocked(response: FetchResult) -> bool:
 
 def _plain(text: str) -> str:
     """Lowercase with plain apostrophes and single spaces, for matching wording."""
-    return " ".join(unescape(text).lower().replace("\u2019", "'").split())
+    return " ".join(text.lower().replace("\u2019", "'").split())
 
 
 def _is_bot_check(html: str, facts: ParsedPage) -> bool:
     if any(m in html for m in _CHALLENGE_MARKERS + _BOT_CHECK_SIGNATURES):
         return True
-    if _plain(facts.title or "").rstrip(" .!\u2026") in _BOT_CHECK_TITLES:
+    title = _plain(facts.title or "")
+    if title.rstrip(" .!\u2026") in _BOT_CHECK_TITLES:
         return True
     if facts.word_count >= JS_SHELL_MAX_WORDS:
         return False
-    text = _plain(html)
-    return any(m in text for m in _BOT_CHECK_MARKERS)
+    if any(m in html.lower() for m in _BOT_CHECK_CODE) or title.startswith("just a moment"):
+        return True
+    text = _plain(facts.readable_text)
+    return any(phrase in title or phrase in text for phrase in _BOT_CHECK_PHRASES)
 
 
 class _Crawl:
@@ -286,8 +292,10 @@ class _Crawl:
             if target is None:
                 raise _Skip("robots_refused", "an unusable address")
             host = host_of(target)
-            if is_social(host) or is_local_or_ip(host) or not self._same_domain(host):
+            if is_social(host) or is_local_or_ip(host):
                 raise _Skip("robots_refused", host)
+            if not self._same_domain(host):  # the site has most likely moved
+                raise _Skip("off_site", strip_www(host))
             if link_ranker.is_closed_area(target):  # not should_skip: that refuses .txt files
                 raise _Skip("robots_refused", target)
             url = target
