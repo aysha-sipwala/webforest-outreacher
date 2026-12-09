@@ -21,6 +21,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 CONFIG_FILES_DIR = BACKEND_DIR / "app" / "config_files"
 REGIONS_PATH = CONFIG_FILES_DIR / "regions.yaml"
 EMAIL_PROVIDERS_PATH = CONFIG_FILES_DIR / "email_providers.yaml"
+FINDING_TEXTS_PATH = CONFIG_FILES_DIR / "finding_texts.yaml"
 
 # Crawl limits (spec Sections 3 and 17).
 MAX_PAGES = 15  # per site, including the homepage
@@ -65,6 +66,64 @@ SKIP_LINK_SEGMENTS = frozenset(
         "accedi", "il-mio-account", "carrello",  # Italian
     }
 )
+
+# SEO audit thresholds (spec Section 11). Every check reads its limit from here.
+SEO_TITLE_MIN_LENGTH = 15  # a title shorter than this (characters) is flagged
+SEO_TITLE_MAX_LENGTH = 65  # ... and one longer than this
+SEO_ALT_MISSING_MAX_PERCENT = 30  # more than this share of images without alt text is flagged
+SEO_THIN_CONTENT_MIN_WORDS = 250  # a homepage with fewer visible words is flagged
+SEO_KEYWORDS_MAX_TERMS = 10  # a keywords tag with more terms than this is flagged
+SEO_TITLE_BROAD_MIN_SEPARATORS = 3  # a title with this many separators lists 4+ topics
+# A separator is a comma (not inside a number), "|", "&", or a dash with spaces around it.
+SEO_TITLE_SEPARATOR_PATTERN = r"(?<!\d),|,(?!\d)|\||&|(?<=\s)[-–—](?=\s)"
+SEO_PSI_SEO_MIN_SCORE = 80  # PageSpeed SEO score below this is flagged (used by ticket B3)
+# Languages written without spaces between words, so a word count says nothing.
+SEO_UNSPACED_LANGUAGES = ("zh", "ja", "ko", "th")
+# Sitemap files fetched in all: the default /sitemap.xml and the ones robots.txt names together.
+SEO_MAX_SITEMAPS_CHECKED = 3
+SEO_FILE_MAX_REDIRECTS = 5  # for robots.txt and sitemaps
+# Longest quote of a site's own text: in evidence, and in the one-sentence email detail.
+SEO_EVIDENCE_QUOTE_MAX_CHARS = 120
+SEO_EMAIL_QUOTE_MAX_CHARS = 40
+SEO_EMAIL_QUOTE_MAX_WORDS = 5
+# Spec Section 14.1: a short label, and one sentence of problem plus fix or benefit.
+EMAIL_LABEL_MIN_WORDS = 2
+EMAIL_LABEL_MAX_WORDS = 6
+EMAIL_DETAIL_MAX_WORDS = 15
+# Severity per SEO finding code (spec Section 11).
+SEO_SEVERITIES = {
+    "SEO_MISSING_TITLE": "high",
+    "SEO_BAD_TITLE_LENGTH": "low",
+    "SEO_DUPLICATE_TITLES": "medium",
+    "SEO_MISSING_META_DESC": "medium",
+    "SEO_NO_H1": "medium",
+    "SEO_MULTIPLE_H1": "low",
+    "SEO_MISSING_ALT": "medium",
+    "SEO_NO_SITEMAP": "medium",
+    "SEO_NO_ROBOTS": "low",
+    "SEO_NOINDEX_HOMEPAGE": "high",
+    "SEO_NO_CANONICAL": "low",
+    "SEO_NO_SCHEMA": "medium",
+    "SEO_NO_OG_TAGS": "low",
+    "SEO_THIN_CONTENT": "medium",
+    "SEO_META_KEYWORDS_STUFFED": "low",
+    "SEO_TITLE_TOO_BROAD": "medium",
+    "SEO_PSI_SEO_SCORE": "medium",
+}
+# The {name} values each finding code's texts may use. A code not listed here may use none.
+# The audit that makes the finding fills in exactly these (spec Section 14.1).
+FINDING_TEXT_FIELDS = {
+    "SEO_MISSING_TITLE": ("where",),
+    "SEO_BAD_TITLE_LENGTH": ("where", "length", "min_length", "max_length"),
+    "SEO_DUPLICATE_TITLES": ("count",),
+    "SEO_MULTIPLE_H1": ("count",),
+    "SEO_MISSING_ALT": ("percent",),
+    "SEO_NO_OG_TAGS": ("missing",),
+    "SEO_THIN_CONTENT": ("words",),
+    "SEO_META_KEYWORDS_STUFFED": ("count",),
+    "SEO_TITLE_TOO_BROAD": ("title",),
+    "SEO_PSI_SEO_SCORE": ("score",),
+}
 
 
 # What .env.example used to hold; a name still set to this was never chosen.
@@ -187,6 +246,65 @@ class _EmailProvidersFile(_Strict):
         return domains
 
 
+class FindingText(_Strict):
+    """The two fixed email texts of one finding code (spec Section 14.1).
+
+    `{name}` marks a value filled in from the finding. For the length limits it counts as
+    one word; the filled-in text is cut to a short quote so the sentence stays short.
+    """
+
+    email_label: str
+    email_detail: str
+
+    @field_validator("email_label")
+    @classmethod
+    def _short_label(cls, value: str) -> str:
+        words = len(value.split())
+        if not EMAIL_LABEL_MIN_WORDS <= words <= EMAIL_LABEL_MAX_WORDS:
+            raise ValueError(
+                f"the label must be {EMAIL_LABEL_MIN_WORDS}-{EMAIL_LABEL_MAX_WORDS} words, "
+                f"not {words}"
+            )
+        if ":" in value:  # the email adds its own colon after the bold label
+            raise ValueError("the label must not contain a colon")
+        return value
+
+    @field_validator("email_detail")
+    @classmethod
+    def _one_short_sentence(cls, value: str) -> str:
+        words = len(value.split())
+        if not 1 <= words <= EMAIL_DETAIL_MAX_WORDS:
+            raise ValueError(f"the detail must be 1-{EMAIL_DETAIL_MAX_WORDS} words, not {words}")
+        return value
+
+
+_TEXT_FIELD = re.compile(r"\{(\w+)\}")
+
+
+class _FindingTextsFile(_Strict):
+    findings: dict[str, FindingText] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _only_values_the_code_provides(self):
+        """A {name} the audit does not fill in would reach an email as it is, or crash."""
+        for code, text in self.findings.items():
+            allowed = FINDING_TEXT_FIELDS.get(code, ())
+            for field in ("email_label", "email_detail"):
+                value = getattr(text, field)
+                for name in _TEXT_FIELD.findall(value):
+                    if name not in allowed:
+                        provides = ", ".join("{" + a + "}" for a in allowed) or "no values"
+                        raise ValueError(
+                            f"{code} {field} uses {{{name}}}, which {code} does not provide "
+                            f"(it provides {provides})"
+                        )
+                if "{" in _TEXT_FIELD.sub("", value) or "}" in _TEXT_FIELD.sub("", value):
+                    raise ValueError(
+                        f"{code} {field} has a stray brace; write values as {{name}} only"
+                    )
+        return self
+
+
 class _UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader that refuses repeated keys instead of keeping the last one."""
 
@@ -254,3 +372,8 @@ def load_regions(path: Path = REGIONS_PATH) -> dict[str, Region]:
 
 def load_email_providers(path: Path = EMAIL_PROVIDERS_PATH) -> frozenset[str]:
     return frozenset(_load_yaml(path, _EmailProvidersFile).free_email_domains)
+
+
+def load_finding_texts(path: Path = FINDING_TEXTS_PATH) -> dict[str, FindingText]:
+    """Finding code -> its fixed email label and detail templates."""
+    return _load_yaml(path, _FindingTextsFile).findings

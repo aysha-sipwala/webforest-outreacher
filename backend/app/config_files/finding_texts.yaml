@@ -1,0 +1,74 @@
+# The two fixed email texts of every finding code (spec Sections 8 and 14.1).
+#
+#   email_label   the short bold label of the bullet: 2-6 words, no colon.
+#   email_detail  one polite sentence, at most 15 words: the problem, then the fix or benefit.
+#
+# {name} is filled in with a measured value from the finding (for example {length}). It counts
+# as one word here. Quoted site text is cut short, so the sentence stays under 15 words.
+# Always English, whatever language the site is in. Factual and polite: "opportunities", never
+# insults (spec Section 14.5). Keep each text to what the finding's evidence proves.
+#
+# Fields available per code (the SEO audit fills these in):
+#   SEO_MISSING_TITLE         {where}
+#   SEO_BAD_TITLE_LENGTH      {where} {length} {min_length} {max_length}
+#   SEO_DUPLICATE_TITLES      {count}
+#   SEO_MULTIPLE_H1           {count}
+#   SEO_MISSING_ALT           {percent}
+#   SEO_NO_OG_TAGS            {missing}
+#   SEO_THIN_CONTENT          {words}
+#   SEO_META_KEYWORDS_STUFFED {count}
+#   SEO_TITLE_TOO_BROAD       {title}
+#   SEO_PSI_SEO_SCORE         {score}
+#   every other code          (none)
+findings:
+  SEO_MISSING_TITLE:
+    email_label: 'Missing page title'
+    email_detail: '{where} has no title tag; a clear one helps search listings.'
+  SEO_BAD_TITLE_LENGTH:
+    email_label: 'Page title length'
+    email_detail: '{where} title is {length} characters; {min_length}-{max_length} displays best in search.'
+  SEO_DUPLICATE_TITLES:
+    email_label: 'Repeated page titles'
+    email_detail: '{count} pages share one title; unique titles help each rank.'
+  SEO_MISSING_META_DESC:
+    email_label: 'No meta description'
+    email_detail: 'Homepage has no description; a short summary can lift search click-through.'
+  SEO_NO_H1:
+    email_label: 'Missing main heading'
+    email_detail: 'Homepage has no H1 heading; one clear heading tells Google its topic.'
+  SEO_MULTIPLE_H1:
+    email_label: 'Several main headings'
+    email_detail: 'Homepage has {count} H1 headings; a single clear one sharpens its topic.'
+  SEO_MISSING_ALT:
+    email_label: 'Images missing alt text'
+    email_detail: '{percent}% of images lack alt text; adding it helps image search.'
+  SEO_NO_SITEMAP:
+    email_label: 'No sitemap found'
+    email_detail: 'No sitemap file was found; one helps Google discover every page.'
+  SEO_NO_ROBOTS:
+    email_label: 'No robots.txt file'
+    email_detail: 'No robots.txt was found; adding one guides search engine crawlers.'
+  SEO_NOINDEX_HOMEPAGE:
+    email_label: 'Homepage hidden from Google'
+    email_detail: 'A noindex tag asks Google not to list it; removing it restores visibility.'
+  SEO_NO_CANONICAL:
+    email_label: 'No canonical tag'
+    email_detail: 'Homepage has no canonical tag; adding one avoids duplicate-page confusion.'
+  SEO_NO_SCHEMA:
+    email_label: 'No structured data'
+    email_detail: 'No schema markup was found; adding it can unlock richer Google results.'
+  SEO_NO_OG_TAGS:
+    email_label: 'Weak link previews'
+    email_detail: 'No Open Graph {missing}; adding tags makes shared links look better.'
+  SEO_THIN_CONTENT:
+    email_label: 'Little homepage text'
+    email_detail: 'Homepage has {words} words; more useful copy helps it rank.'
+  SEO_META_KEYWORDS_STUFFED:
+    email_label: 'Keywords tag is long'
+    email_detail: 'Meta keywords lists {count} terms; Google ignores it, so content matters more.'
+  SEO_TITLE_TOO_BROAD:
+    email_label: 'Title covers many topics'
+    email_detail: 'Title "{title}" mixes many topics; one clear focus ranks better.'
+  SEO_PSI_SEO_SCORE:
+    email_label: 'Low Google SEO score'
+    email_detail: 'PageSpeed rates SEO at {score}/100; fixing the basics lifts rankings.'

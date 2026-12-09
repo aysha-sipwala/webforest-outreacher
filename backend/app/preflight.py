@@ -14,9 +14,11 @@ from pydantic import ValidationError
 from app.config import (
     APP_NAME_PLACEHOLDER,
     ConfigError,
+    SEO_SEVERITIES,
     Region,
     Settings,
     load_email_providers,
+    load_finding_texts,
     load_regions,
 )
 from app.db import DATA_DIR, DamagedDatabaseError, MigrationError, check_database
@@ -91,7 +93,7 @@ def _check_database(db_path: Path) -> int:
 
 
 def run_preflight(settings: Settings | None = None, data_dir: Path = DATA_DIR) -> Preflight:
-    """Check settings, both YAML files and the database (which this also migrates)."""
+    """Check settings, the three YAML files and the database (which this also migrates)."""
     settings = settings or load_settings()
     if not settings.sender_name.strip():
         raise ConfigError(
@@ -111,5 +113,11 @@ def run_preflight(settings: Settings | None = None, data_dir: Path = DATA_DIR) -
             f"Set DEFAULT_REGION in backend/.env to one of: {', '.join(regions)}."
         )
     free_email_domains = load_email_providers()
+    texts = load_finding_texts()
+    if missing := [code for code in SEO_SEVERITIES if code not in texts]:
+        raise ConfigError(
+            f"Invalid config file finding_texts.yaml: no email_label and email_detail for "
+            f"{', '.join(missing)}. Add an entry for each in app/config_files/finding_texts.yaml."
+        )
     db_path = data_dir / "app.db"
     return Preflight(settings, regions, free_email_domains, db_path, _check_database(db_path))

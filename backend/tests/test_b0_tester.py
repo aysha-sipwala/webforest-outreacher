@@ -142,6 +142,57 @@ STARTUP_CASES = {
         {"change": lambda b: (b / "app" / "config_files" / "email_providers.yaml").unlink()},
         "email_providers.yaml",
     ),
+    "missing_finding_texts_yaml": (
+        {"change": lambda b: (b / "app" / "config_files" / "finding_texts.yaml").unlink()},
+        "finding_texts.yaml",
+    ),
+    "finding_texts_bad_syntax": (
+        {"change": lambda b: edit(b, "finding_texts.yaml", "findings:\n", "findings: [\n")},
+        "finding_texts.yaml",
+    ),
+    "finding_texts_label_too_long": (
+        {"change": lambda b: edit(
+            b, "finding_texts.yaml", "'Missing page title'", "'one two three four five six seven'"
+        )},
+        "label must be 2-6 words",
+    ),
+    "finding_texts_detail_too_long": (
+        {"change": lambda b: edit(
+            b, "finding_texts.yaml", "'No sitemap file was found; one helps Google discover every page.'",
+            "'" + " ".join(["word"] * 16) + "'",
+        )},
+        "detail must be 1-15 words",
+    ),
+    "finding_texts_unknown_key": (
+        {"change": lambda b: edit(
+            b, "finding_texts.yaml", "    email_label: 'No sitemap found'\n",
+            "    email_label: 'No sitemap found'\n    colour: red\n",
+        )},
+        "finding_texts.yaml",
+    ),
+    "finding_texts_code_missing": (
+        {"change": lambda b: edit(
+            b, "finding_texts.yaml",
+            "  SEO_NO_ROBOTS:\n    email_label: 'No robots.txt file'\n"
+            "    email_detail: 'No robots.txt was found; adding one guides search engine crawlers.'\n",
+            "",
+        )},
+        "SEO_NO_ROBOTS",
+    ),
+    "finding_texts_unsupported_placeholder": (
+        {"change": lambda b: edit(
+            b, "finding_texts.yaml", "'Homepage has no H1 heading;", "'Homepage has {count} H1 headings;"
+        )},
+        "SEO_NO_H1 email_detail uses {count}, which SEO_NO_H1 does not provide",
+    ),
+    "finding_texts_misspelt_placeholder": (
+        {"change": lambda b: edit(b, "finding_texts.yaml", "{percent}%", "{persent}%")},
+        "SEO_MISSING_ALT email_detail uses {persent}",
+    ),
+    "finding_texts_stray_brace": (
+        {"change": lambda b: edit(b, "finding_texts.yaml", "{percent}%", "{percent%")},
+        "SEO_MISSING_ALT email_detail has a stray brace",
+    ),
     "env_bad_number": ({"env": GOOD_ENV + "DAILY_SEND_CAP=forty\n"}, "daily_send_cap"),
     # Windows PowerShell 5.1's `>` and Out-File can write UTF-16.
     "env_saved_as_utf16": ({"env": GOOD_ENV.encode("utf-16")}, ".env"),
