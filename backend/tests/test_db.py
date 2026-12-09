@@ -47,7 +47,7 @@ ENUMS = {
     ("suppression", "reason"): "unsubscribed bounced manual",
     ("event_log", "event_type"): "audit_started audit_completed audit_failed fetch_fallback "
     "email_sent send_blocked send_blocked_cap send_failed opt_out_detected opt_out_check_failed "
-    "history_imported contact_deleted crawl_time_budget_reached",
+    "history_imported contact_deleted crawl_time_budget_reached no_internal_links_found",
     ("replies", "classification"): "opt_out needs_review",
 }
 
@@ -425,3 +425,28 @@ def test_upgrading_an_existing_database_keeps_its_pages_and_events(tmp_path):
     assert row["fetch_error"] is None and row["rendered_html_path"] is None
     with closing(connect(path)) as conn:
         assert [dict(r) for r in conn.execute("SELECT * FROM event_log")] == [before]
+
+
+def test_migration_004_adds_the_no_internal_links_event_and_keeps_old_events(tmp_path):
+    db_path = tmp_path / "old.db"  # not the fixture's: that one is already up to date
+    before = tmp_path / "up_to_003"
+    before.mkdir()
+    for migration in sorted(MIGRATIONS_DIR.glob("*.sql"))[:3]:
+        shutil.copy(migration, before / migration.name)
+    assert run_migrations(db_path, before) == 3
+    with closing(connect(db_path)) as conn:
+        insert(conn, "event_log", event_type="crawl_time_budget_reached", detail="{}")
+        with pytest.raises(sqlite3.IntegrityError):
+            insert(conn, "event_log", event_type="no_internal_links_found")
+        conn.commit()
+
+    assert run_migrations(db_path) == LATEST
+    with closing(connect(db_path)) as conn:
+        insert(conn, "event_log", event_type="no_internal_links_found", detail="{}")
+        kinds = [r[0] for r in conn.execute("SELECT event_type FROM event_log ORDER BY rowid")]
+        assert kinds == ["crawl_time_budget_reached", "no_internal_links_found"]
+        with pytest.raises(sqlite3.IntegrityError):
+            insert(conn, "event_log", event_type="made_up")
+        # The index the rebuild had to recreate.
+        indexes = {r[1] for r in conn.execute("PRAGMA index_list(event_log)")}
+        assert "idx_event_log_audit_id" in indexes

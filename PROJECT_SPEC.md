@@ -5,7 +5,7 @@
 **Companion file:** `AGENT_PERSONAS.md` (persona prompts for every AI session).
 **Purpose of this document:** This is the single source of truth for every AI agent (Architect, Coder, Reviewer, Tester) working on this project. Any Claude Code / Codex / Windsurf session should read this file in full before writing or reviewing any code. If a task isn't described here, stop and ask rather than assume.
 
-> **Naming rule:** No product name has been chosen. Do not invent one. Use the constant `APP_NAME = "[APP_NAME]"` in `frontend/lib/constants.ts` (and `APP_NAME` in the backend `.env` for logs) everywhere a name would appear (page title, header, logs). Reviewers grep every diff for hardcoded name-like strings. Changing it later must be a one-line edit. "Webforest" is Aysha's business identity, not a product name: it may appear only in the seed template, `email_assets/`, `SENDER_NAME` and `CRAWLER_CONTACT_URL`.
+> **Naming rule:** The app's name is chosen (WebforestAudit, decided 2026-12-09), but it lives only in env files and is never hardcoded in code, tests, templates or any committed file except this spec. Backend: `APP_NAME` in `backend/.env` only (`.env.example` holds an empty placeholder); it is used in logs and the crawler's User-Agent, and the app refuses to start if it is missing, empty or still `[APP_NAME]`. Frontend: `NEXT_PUBLIC_APP_NAME` in `frontend/.env.local` (gitignored), read in `lib/constants.ts` with no hardcoded fallback name. Tests use a dummy name such as "TestApp", never the real one. Reviewers grep every diff for hardcoded name strings, including "WebforestAudit". "Webforest" is Aysha's business identity, not the product name: it may appear only in the seed template, `email_assets/`, `SENDER_NAME` and `CRAWLER_CONTACT_URL`.
 
 ---
 
@@ -104,11 +104,13 @@ GMAIL_TOKEN_PATH=secrets/token.json
 DAILY_SEND_CAP=40
 MIN_SECONDS_BETWEEN_SENDS=20
 SMTP_VERIFY_ENABLED=false
-APP_NAME=[APP_NAME]
+APP_NAME=   # your app name, e.g. used in the crawler User-Agent and logs
 DEFAULT_REGION=uae
 SENDER_NAME="Aysha | Webforest"
 ```
-The file is `backend/.env`; relative paths resolve against `backend/`. The frontend has `frontend/.env.local` with only `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000`.
+The file is `backend/.env`; relative paths resolve against `backend/`. The frontend has `frontend/.env.local` with `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000` and `NEXT_PUBLIC_APP_NAME=` (the app name).
+
+**App name (decided 2026-12-09):** the name is chosen (WebforestAudit) but lives only in env files: `APP_NAME` in `backend/.env` and `NEXT_PUBLIC_APP_NAME` in `frontend/.env.local`. Neither the real name nor a fallback name is hardcoded anywhere in code, tests or committed files other than this spec; tests use a dummy such as "TestApp". Reviewers still grep every diff for hardcoded name strings, including "WebforestAudit". The backend refuses to start if `APP_NAME` is missing, empty or still `[APP_NAME]` (Section 20a).
 `.gitignore` must include `.env`, `.env.local`, `secrets/`, and `data/`.
 
 ## 7. User flow
@@ -203,7 +205,7 @@ All IDs are UUID4 strings generated in Python. All timestamps are UTC ISO string
 - `id`, `value` (email or domain, lowercase), `type` (`email`|`domain`), `reason` (`unsubscribed`, `bounced`, `manual`), `created_at`
 
 ### `event_log`
-- `id`, `audit_id` (nullable), `draft_id` (nullable), `event_type` (enum: `audit_started`, `audit_completed`, `audit_failed`, `fetch_fallback`, `email_sent`, `send_blocked`, `send_blocked_cap`, `send_failed`, `opt_out_detected`, `opt_out_check_failed`, `history_imported`, `contact_deleted`, `crawl_time_budget_reached`), `detail` (JSON, nullable), `created_at`
+- `id`, `audit_id` (nullable), `draft_id` (nullable), `event_type` (enum: `audit_started`, `audit_completed`, `audit_failed`, `fetch_fallback`, `email_sent`, `send_blocked`, `send_blocked_cap`, `send_failed`, `opt_out_detected`, `opt_out_check_failed`, `history_imported`, `contact_deleted`, `crawl_time_budget_reached`, `no_internal_links_found`), `detail` (JSON, nullable), `created_at`
 
 ### `prior_contacts` (imported from the Apps Script, Section 15b)
 - `id`, `email` (lowercase), `domain` (nullable, indexed: the website domain, Section 15b), `company_name` (nullable), `status_text`, `sent_at` (nullable), `created_at`. Unique on (`email`, `domain`), with a null domain counting as one value.
@@ -577,6 +579,9 @@ This logic is the core "agentic" part. Aysha should be able to explain and rebui
 | TinyFish error / rate limit | Retry once, then use httpx only for the rest of that audit; log the event |
 | TinyFish daily limit reached | Use httpx only; log the event |
 | Crawl longer than `CRAWL_TIME_BUDGET_SECONDS` (default 90) | Start no new pages, keep what was collected, log the event. A page already being fetched finishes, and the homepage is always fetched (except below) |
+| A page labelled `text/html` is really a file (PDF, image, archive; judged by its first bytes) | Not a page: keep a record with `fetch_error` `not_html: <type>`, no content. If it's the homepage, fail the audit |
+| A page's HTML is identical to one already stored (a rendered page: raw and rendered HTML both) | Don't store it again: keep a record with `fetch_error` `duplicate_content: same HTML as <address>` and don't follow its links. It still uses one of the 15 page slots. `/home`, `/index` and `/home-page` at the site root count as the homepage, unless the homepage is a splash page: fewer than 10 visible words in its own HTML (whether or not TinyFish ran or returned anything) and a link to one of them, as on a "Click to enter" page. Then the link is followed |
+| The homepage has no links that may be crawled | Not an error. Log a `no_internal_links_found` event and flag the crawl result (`no_internal_links`) |
 | robots.txt sets a `Crawl-delay` | Honour it in full, never under 1s. The crawl time budget limits the total: a page isn't started if its wait would reach the budget. If one wait is longer than the whole budget, don't crawl: fail the audit with a message saying so |
 | PageSpeed API error / timeout (60s) | Skip PSI-based findings; mark them "not measured" (don't invent scores); audit still completes |
 | Playwright screenshot fails | Continue without the screenshot |
@@ -627,7 +632,7 @@ Two apps in one repo, both running locally: **backend** (FastAPI, `http://localh
 │       ├── fixtures/        ← saved HTML pages for offline tests
 │       └── eval/            ← Section 19 evaluation set
 └── frontend/
-    ├── lib/constants.ts     ← APP_NAME = "[APP_NAME]" (only place a name may appear)
+    ├── lib/constants.ts     ← APP_NAME read from NEXT_PUBLIC_APP_NAME (frontend/.env.local); no hardcoded fallback
     ├── lib/api.ts           ← single API client, base URL from NEXT_PUBLIC_API_BASE_URL
     ├── lib/types.ts         ← TypeScript types mirroring backend pydantic models
     ├── app/                 ← pages (Section 18a)
@@ -685,7 +690,7 @@ Same workflow as the previous project: **Coder → Reviewer → fix → Tester**
 
 | # | Ticket | Depends on | Status |
 |---|---|---|---|
-| F1 | **Scaffold:** Next.js + TS + Tailwind in `frontend/`, `constants.ts` (APP_NAME), `api.ts` client, `types.ts`, app shell with nav (New audit / History / Settings) | B0 | Not started |
+| F1 | **Scaffold:** Next.js + TS + Tailwind in `frontend/`, `constants.ts` (APP_NAME read from `NEXT_PUBLIC_APP_NAME` in the gitignored `frontend/.env.local`, no hardcoded fallback name), `api.ts` client, `types.ts`, app shell with nav (New audit / History / Settings) | B0 | Not started |
 | F2 | **New audit page (`/`)** + progress view on `/audits/[id]` (polling); a skipped domain opens its existing audit | F1, B6 | Not started |
 | F3 | **Review screen** on `/audits/[id]`: findings + evidence + selection, contact/email editing, warnings, screenshot, live preview, Skip, Re-run audit | F2, B7 | Not started |
 | F4 | **Send flow:** confirm dialog (incl. guess acknowledgement and Swiss extra confirmation), clear display of every backend refusal (cap, gap, suppressed, unfilled placeholder, token expired) | F3, B8 | Not started |
@@ -704,8 +709,8 @@ Same workflow as the previous project: **Coder → Reviewer → fix → Tester**
 **Builds:** `backend/` (app, config, DB, `/health`, tests), root `.gitignore`, `backend/.env.example`. No frontend, `start.ps1`, README, seed data or other routes.
 
 - **Python 3.12.** `requirements.txt` pins only what B0 uses (FastAPI, uvicorn, pydantic-settings, PyYAML, tzdata, pytest, httpx for the test client). Later tickets add their own. `tzdata` is needed for time zones on Windows.
-- **Run** from `backend/`: `uvicorn app.main:app --host 127.0.0.1 --port 8000`. The app must start with empty API keys and no OAuth files, and creates `data/` itself. It refuses to start, with a clear error, if `SENDER_NAME` is missing or empty.
-- **Startup checks:** before serving, a pre-flight checks the settings (including `SENDER_NAME` and `DEFAULT_REGION`), both YAML files and the database (integrity, schema not newer than the code, migrations, a rolled-back test write). A known problem prints one line and exits non-zero; an unexpected error does the same and writes the traceback to `backend/data/logs/startup.log`.
+- **Run** from `backend/`: `uvicorn app.main:app --host 127.0.0.1 --port 8000`. The app must start with empty API keys and no OAuth files, and creates `data/` itself. It refuses to start, with a clear error, if `SENDER_NAME` is missing or empty, or if `APP_NAME` is missing, empty or still `[APP_NAME]`.
+- **Startup checks:** before serving, a pre-flight checks the settings (including `SENDER_NAME`, `APP_NAME` and `DEFAULT_REGION`), both YAML files and the database (integrity, schema not newer than the code, migrations, a rolled-back test write). A known problem prints one line and exits non-zero; an unexpected error does the same and writes the traceback to `backend/data/logs/startup.log`.
 - **Database:** standard-library `sqlite3`, no ORM. `PRAGMA foreign_keys=ON`, one connection per request or job. Path `backend/data/app.db`.
 - **Migrations:** numbered SQL files in `app/migrations/`, applied at startup, tracked with `PRAGMA user_version`. Running twice changes nothing. Migrations run with foreign_keys OFF; ON DELETE rules do not fire inside a migration. PRAGMA foreign_key_check runs before commit and any violation rolls the migration back.
 - **Columns:** ids and enums are TEXT (enums with a CHECK constraint, except `region`); bools INTEGER 0/1; JSON as TEXT. NOT NULL unless Section 8 says nullable. Deleting an audit cascades to pages, findings, contacts, email_candidates and drafts. `drafts.contact_id`, `drafts.template_id` and `email_candidates.contact_id` are set null when the referenced row is deleted. Index `audits.domain`, `prior_contacts.domain`, `suppression.value` and every `audit_id`. `suppression` is unique on (`value`, `type`). `outreach_status` defaults to `new`.
@@ -713,7 +718,7 @@ Same workflow as the previous project: **Coder → Reviewer → fix → Tester**
 - **`/health` in B0:** `{"status": "ok", "gmail_connected": false, "last_optout_check_at": null}`.
 - **Errors:** register one handler producing the Section 9 error shape, including validation errors.
 - **Local protection:** CORS allows origin `http://localhost:3000` only, no credentials. Reject requests whose Host is not `localhost` or `127.0.0.1`. Reject POST/PUT/PATCH/DELETE whose `Origin` is present and is not `http://localhost:3000`, so other websites open in the browser can't trigger actions.
-- **Logging:** standard `logging`, prefixed with `APP_NAME`. Never log secrets.
+- **Logging:** standard `logging`, prefixed with `APP_NAME` (from `backend/.env`). Never log secrets.
 - **Tests:** pytest, temporary database: health, all tables created, migrations idempotent, both config files load, foreign origin and host rejected.
 
 **`regions.yaml`:** the key is the region code. Validate at startup and fail with a clear message. `DEFAULT_REGION` must be one of the keys. `defaults` keywords apply to every region and each region adds to them.
@@ -854,3 +859,4 @@ Targets change often, so everything country-specific lives in `app/config_files/
 | KI-14 | 2026-12-07 | (B1 review) Before using TinyFish, only redirects written in the page are seen (meta refresh, inline script). One in an external `.js` file or built at run time is not, so TinyFish could follow it, even to a social site. A result that ends off the site is thrown away. | Open, not fixed |
 | KI-15 | 2026-12-07 | (B1 review) A hostname's IPs are checked, then httpx looks the name up again to connect. A DNS server that changes its answer in between (DNS rebinding) could get a private address through. Needs a deliberately hostile site. Fix would be connecting to the checked IP. | Open, not fixed |
 | KI-16 | 2026-12-08 | If only robots.txt is hosted on another domain (e.g. a CDN), the N1 message wrongly suggests auditing that domain; the site is correctly not crawled. | Accepted, not fixed |
+| KI-17 | 2026-12-09 | (B1 Tester round) "The homepage has no crawlable internal links" is reported only on the crawl result (`no_internal_links`), not in `event_log`: that table's `event_type` is a CHECK-constrained list with no suitable value, so recording it needs a new event type and a migration (004). Decide before B6, which owns what is stored about an audit. | Closed 2026-12-09: migration 004 adds `no_internal_links_found`, and the crawler logs it |

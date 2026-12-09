@@ -1,4 +1,5 @@
 import contextlib
+import logging
 import runpy
 import threading
 import time
@@ -69,7 +70,9 @@ def test_server_binds_to_loopback_only(settings, tmp_path, monkeypatch):
 
 
 def test_unknown_default_region_stops_startup(tmp_path):
-    settings = Settings(_env_file=None, sender_name="Test Sender", default_region="nowhere")
+    settings = Settings(
+        _env_file=None, sender_name="Test Sender", app_name="TestApp", default_region="nowhere"
+    )
     with pytest.raises(ConfigError, match="nowhere"):
         with TestClient(create_app(settings, data_dir=tmp_path)):
             pass
@@ -84,6 +87,36 @@ def test_missing_or_empty_sender_name_stops_startup(tmp_path, env_file_text):
         with TestClient(app):
             pass
     assert not (tmp_path / "data").exists()
+
+
+SENDER = 'SENDER_NAME="Test Sender"\n'
+
+
+@pytest.mark.parametrize(
+    "env_file_text",
+    [SENDER, SENDER + "APP_NAME=\n", SENDER + 'APP_NAME="   "\n', SENDER + "APP_NAME=[APP_NAME]\n",
+     SENDER + "APP_NAME=   # your app name\n"],
+    ids=["missing", "empty", "blank", "placeholder", "commented_blank"],
+)
+def test_missing_empty_or_placeholder_app_name_stops_startup(tmp_path, env_file_text):
+    env_file = tmp_path / ".env"
+    env_file.write_text(env_file_text, encoding="utf-8")
+    app = create_app(Settings(_env_file=env_file), data_dir=tmp_path / "data")
+    with pytest.raises(ConfigError, match=r"APP_NAME is missing, empty or still \[APP_NAME\]\. "
+                                          r"Set it in backend/\.env"):
+        with TestClient(app):
+            pass
+    assert not (tmp_path / "data").exists()
+
+
+def test_a_chosen_app_name_starts_the_app_and_prefixes_the_log(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(SENDER + "APP_NAME=TestApp\n", encoding="utf-8")
+    app = create_app(Settings(_env_file=env_file), data_dir=tmp_path / "data")
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        assert client.get("/health").status_code == 200
+        assert client.app.title == "TestApp"
+        assert logging.getLogger("app").handlers[0].formatter._fmt.startswith("TestApp ")
 
 
 def _add_crashing_route(app):

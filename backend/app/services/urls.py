@@ -6,9 +6,11 @@ POST /audits (B6) and the CSV import (B9) must use it too, so dedupe matches.
 import ipaddress
 import re
 from dataclasses import dataclass
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, unquote_plus, urljoin, urlsplit
 
 import idna
+
+from app.config import TEMPLATE_MARKERS, TRACKING_PARAMETERS, TRACKING_PREFIXES
 
 MAX_URL_LENGTH = 2000
 
@@ -30,12 +32,25 @@ _LOCAL_SUFFIXES = ("localhost", "local", "internal", "lan", "home.arpa")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 _HOST = re.compile(r"^[a-z0-9_-]+(\.[a-z0-9_-]+)+$")
-_TRACKING = re.compile(r"^(utm_[a-z_]*|fbclid|gclid|msclkid)(=|$)", re.IGNORECASE)
 _INDEX_FILE = re.compile(r"/index\.(html?|php|aspx?)$", re.IGNORECASE)
 
 
 class InvalidUrl(ValueError):
     """The text is not a website address that may be crawled."""
+
+
+def is_tracking(parameter: str) -> bool:
+    """`name=value` (or just `name`): does it only record where the visitor came from?"""
+    name = unquote_plus(parameter.split("=", 1)[0]).strip().lower()  # utm%5Fsource too
+    return name in TRACKING_PARAMETERS or name.startswith(TRACKING_PREFIXES)
+
+
+def unquote_path(text: str) -> str:
+    """Percent-decoded as UTF-8, or as Latin-1 for an old site whose addresses aren't UTF-8."""
+    try:
+        return unquote(text, errors="strict")
+    except UnicodeDecodeError:
+        return unquote(text, encoding="latin-1")
 
 
 def strip_www(host: str) -> str:
@@ -154,6 +169,9 @@ def absolute_url(base: str, href: str) -> str | None:
     href = (href or "").strip()
     if not href or href.startswith("#") or len(href) > MAX_URL_LENGTH:
         return None
+    decoded = unquote(href)
+    if any(marker in href or marker in decoded for marker in TEMPLATE_MARKERS):
+        return None  # {{ url }}, <%= url %>, ${link}: never filled in, so not an address
     # As browsers do: before the query, a backslash is a forward slash.
     end = re.search(r"[?#]|$", href).start()
     href = href[:end].replace("\\", "/") + href[end:]
@@ -169,7 +187,7 @@ def absolute_url(base: str, href: str) -> str | None:
         return None
     if ":" in host:
         host = f"[{host}]"  # IPv6
-    query = "&".join(p for p in parts.query.split("&") if p and not _TRACKING.match(p))
+    query = "&".join(p for p in parts.query.split("&") if p and not is_tracking(p))
     path = _resolve_dots(parts.path or "/")
     return f"{parts.scheme}://{host}{port}{path}" + (f"?{query}" if query else "")
 
@@ -179,9 +197,11 @@ def host_of(url: str) -> str:
 
 
 def page_key(url: str) -> str:
-    """Two URLs with the same key are the same page: scheme, www and final / ignored."""
+    """Two URLs with the same key are the same page.
+
+    The scheme, www, a final / and the order of the query parameters don't matter.
+    """
     parts = urlsplit(url)
     path = _INDEX_FILE.sub("/", unquote(parts.path)).rstrip("/")
-    return strip_www((parts.hostname or "").lower()) + path + (
-        f"?{parts.query}" if parts.query else ""
-    )
+    query = "&".join(sorted(p for p in parts.query.split("&") if p))
+    return strip_www((parts.hostname or "").lower()) + path + (f"?{query}" if query else "")

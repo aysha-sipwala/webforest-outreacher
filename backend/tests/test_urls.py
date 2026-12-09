@@ -6,8 +6,10 @@ from app.services.urls import (
     host_of,
     is_local_or_ip,
     is_public_address,
+    is_tracking,
     normalise_url,
     page_key,
+    unquote_path,
 )
 
 
@@ -123,3 +125,70 @@ def test_public_addresses():
     assert all(is_public_address(a) for a in ["8.8.8.8", "2606:4700::1111"])
     private = ["127.0.0.1", "fe80::1%3", "192.0.2.1", "4000::1"]
     assert not any(is_public_address(a) for a in private)
+
+
+@pytest.mark.parametrize(
+    "parameter",
+    ["utm_source=x", "UTM_Medium=y", "utm%5Fsource=x", "%75tm_campaign=z", "utm_anything", "fbclid=1",
+     "FBCLID=1", "gclid=1", "msclkid=1", "mc_cid=1", "mc_eid=1", "_hsenc=1", "_hsmi=1", "igshid=1",
+     "srsltid=1", "_gl=1*abc*", "hsa_acc=1", "yclid=1", "mkt_tok=1", "twclid=1", "ttclid=1",
+     "li_fat_id=1", "vero_id=1",
+     "_ga=2.1.3", "gbraid=1"],
+)
+def test_tracking_parameters(parameter):
+    assert is_tracking(parameter)
+    assert absolute_url("https://acme.ae/", f"/about?{parameter}") == "https://acme.ae/about"
+
+
+@pytest.mark.parametrize(
+    "parameter", ["id=3", "page=2", "p=9", "preference=1", "refid=4", "reference=7", "utmx=1",
+                  "ref=newsletter", "REF=x", "ref",
+                  "source=utm_source", "q=ref", "lang=en", "gl=1", "ga=2"],
+)
+def test_other_parameters_are_kept(parameter):
+    assert not is_tracking(parameter)
+    assert absolute_url("https://acme.ae/", f"/about?{parameter}") == (
+        f"https://acme.ae/about?{parameter}"
+    )
+
+
+def test_a_page_with_real_and_tracking_parameters_keeps_only_the_real_ones():
+    url = absolute_url("https://acme.ae/", "/list?b=2&UTM%5FSource=x&a=1&_hsenc=p&ref=n")
+    assert url == "https://acme.ae/list?b=2&a=1&ref=n"  # order as written; the key sorts it
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [("/l?a=1&b=2", "/l?b=2&a=1"), ("/l?a=1&a=2", "/l?a=2&a=1"), ("/l?x&y=1", "/l?y=1&x"),
+     ("/l?a=1&&b=2", "/l?b=2&a=1")],
+)
+def test_the_order_of_parameters_does_not_make_a_new_page(one, other):
+    assert page_key(f"https://acme.ae{one}") == page_key(f"https://acme.ae{other}")
+
+
+def test_different_values_are_different_pages():
+    assert page_key("https://acme.ae/l?a=1&b=2") != page_key("https://acme.ae/l?a=1&b=3")
+
+
+@pytest.mark.parametrize(
+    "href",
+    ["{{ item.url }}", "{{url}}", "/p/{{ id }}", "<%= url %>", "/<% x %>", "${link}", "/a/${id}",
+     "{% url 'x' %}", "%7B%7B%20item.url%20%7D%7D", "/%24%7Blink%7D", "%3C%25%3D%20url%20%25%3E",
+     "?next={{ next }}", "https://acme.ae/{{ slug }}"],
+)
+def test_unfilled_template_links_are_not_addresses(href):
+    assert absolute_url("https://acme.ae/", href) is None
+
+
+@pytest.mark.parametrize("href", ["/curly%7Bbrace", "/a{b}", "/cost-$5", "/<b>", "/100%25"])
+def test_single_braces_and_symbols_are_still_addresses(href):
+    assert absolute_url("https://acme.ae/", href)
+
+
+@pytest.mark.parametrize(
+    ("text", "decoded"),
+    [("/%C3%BCber-uns", "/über-uns"), ("/%FCber-uns", "/über-uns"), ("/%E9quipe", "/équipe"),
+     ("/plain", "/plain"), ("/%FF%FE", "/ÿþ")],
+)
+def test_percent_decoding_falls_back_to_latin_1(text, decoded):
+    assert unquote_path(text) == decoded

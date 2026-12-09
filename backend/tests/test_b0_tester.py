@@ -27,7 +27,10 @@ APP_SOURCE = Path(__file__).resolve().parent.parent / "app"
 LATEST = len(list((APP_SOURCE / "migrations").glob("*.sql")))
 FRONTEND = "http://localhost:3000"
 SECRET = "SECRET-MARKER-7f3a"
-GOOD_ENV = f'SENDER_NAME="Test Sender"\nTINYFISH_API_KEY={SECRET}\nPAGESPEED_API_KEY={SECRET}\n'
+GOOD_ENV = (
+    f'SENDER_NAME="Test Sender"\nAPP_NAME=TestApp\n'
+    f"TINYFISH_API_KEY={SECRET}\nPAGESPEED_API_KEY={SECRET}\n"
+)
 TABLES = (
     "audits pages findings contacts email_candidates templates drafts suppression "
     "event_log prior_contacts replies app_state"
@@ -117,6 +120,11 @@ def regions(old, new):
 STARTUP_CASES = {
     "missing_env_file": ({"env": None}, "SENDER_NAME is missing or empty"),
     "missing_sender_name": ({"env": "APP_NAME=x\n"}, "SENDER_NAME is missing or empty"),
+    "missing_app_name": ({"env": 'SENDER_NAME="Test Sender"\n'}, "APP_NAME is missing"),
+    "empty_app_name": ({"env": 'SENDER_NAME="Test Sender"\nAPP_NAME=\n'}, "APP_NAME is missing"),
+    "placeholder_app_name": (
+        {"env": 'SENDER_NAME="Test Sender"\nAPP_NAME=[APP_NAME]\n'}, "still [APP_NAME]"
+    ),
     "yaml_bad_syntax": (regions("regions:\n", "regions: [\n"), "regions.yaml"),
     "yaml_missing_field": (regions("    require_extra_confirm: false\n", ""), "require_extra_confirm"),
     "yaml_wrong_type": (regions("workweek: [mon, tue, wed, thu, fri]", "workweek: 5"), "workweek"),
@@ -434,7 +442,7 @@ ENUMS = {
     ("suppression", "reason"): "unsubscribed bounced manual",
     ("event_log", "event_type"): "audit_started audit_completed audit_failed fetch_fallback "
     "email_sent send_blocked send_blocked_cap send_failed opt_out_detected opt_out_check_failed "
-    "history_imported contact_deleted crawl_time_budget_reached",
+    "history_imported contact_deleted crawl_time_budget_reached no_internal_links_found",
     ("replies", "classification"): "opt_out needs_review",
 }
 

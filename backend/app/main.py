@@ -57,7 +57,8 @@ def create_app(
         logger.info("Started; database schema version %s", result.schema_version)
         yield
 
-    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    # FastAPI wants a title now; the startup check, which runs later, insists on a real name.
+    app = FastAPI(title=settings.app_name.strip() or "API", lifespan=lifespan)
     app.state.settings = settings
     # The last middleware added runs first: LocalOnly, then CORS, then this one.
     app.add_middleware(UnhandledErrorMiddleware)

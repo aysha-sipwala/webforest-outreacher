@@ -15,6 +15,7 @@ A blocked page is recorded and left alone: no other fetcher is tried.
 Paths are relative to the data folder.
 """
 
+import hashlib
 import json
 import logging
 import sqlite3
@@ -23,17 +24,19 @@ import uuid
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from protego import Protego
 
 from app.config import (
+    HOMEPAGE_ALIASES,
     JS_SHELL_MAX_WORDS,
     JS_SHELL_MIN_GAIN_WORDS,
     MAX_PAGES,
     MAX_REDIRECTS,
     PAGE_TIMEOUT_SECONDS,
     SECONDS_BETWEEN_REQUESTS,
+    SPLASH_MAX_WORDS,
     Region,
     Settings,
 )
@@ -132,6 +135,9 @@ class CrawlResult:
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (url, reason)
     tinyfish_off: str | None = None  # why TinyFish stopped being used
     time_budget_exceeded: bool = False
+    # The homepage was stored but links to no page that may be crawled. Either it is a
+    # one-page site or its menu is built by a script we can't read.
+    no_internal_links: bool = False
 
 
 @dataclass
@@ -244,6 +250,8 @@ class _Crawl:
         self.robots: dict[str, Protego | Exception] = {}
         self.site_hosts = {site.domain}
         self.done: set[str] = set()
+        self.content: dict[str, str] = {}  # hash of a stored page's HTML -> its address
+        self.skip_home_aliases = False
         self.queue: dict[str, tuple[tuple[int, int, int], str]] = {}
         self.attempts = 0
         self.result = CrawlResult()
@@ -635,6 +643,30 @@ class _Crawl:
             "fetched.",
         }.get(failure.kind, f"Couldn't read {domain}'s homepage ({failure}).")
 
+    def _is_homepage_alias(self, url: str) -> bool:
+        parts = urlsplit(url)
+        return not parts.query and unquote(parts.path).lower().rstrip("/") in HOMEPAGE_ALIASES
+
+    @staticmethod
+    def _content_key(page: _Page) -> str | None:
+        if page.raw_html is None:
+            return None
+        # A shell nobody rendered says nothing: every route of an app has the same one.
+        if not (page.body_measured or page.rendered_html is not None):
+            return None
+        both = f"{page.raw_html}\0{page.rendered_html or ''}"
+        return hashlib.sha256(both.encode("utf-8", errors="replace")).hexdigest()
+
+    def _twin_of(self, page: _Page) -> str | None:
+        """The address of a stored page with exactly this HTML."""
+        key = self._content_key(page)
+        return self.content.get(key) if key else None
+
+    def _remember(self, page: _Page) -> None:
+        """Only for a page that was saved: a twin of one that wasn't would have no original."""
+        if key := self._content_key(page):
+            self.content.setdefault(key, page.url)
+
     def _enqueue(self, links: tuple[Link, ...]) -> None:
         for link in links:
             host = host_of(link.url)
@@ -642,6 +674,8 @@ class _Crawl:
                 continue
             key = page_key(link.url)
             if key in self.done or link_ranker.should_skip(link.url):
+                continue
+            if self.skip_home_aliases and self._is_homepage_alias(link.url):
                 continue
             depth = key.count("/")
             order = self.queue[key][0][2] if key in self.queue else len(self.queue)
@@ -660,7 +694,22 @@ class _Crawl:
         self.done |= {page_key(home.url), page_key(self.site.homepage("https", self.site.host))}
         if reason := self._store(home):
             raise CrawlError(f"Couldn't save {self.site.domain}'s homepage ({reason}).")
+        self._remember(home)
+        # /home and the like are the homepage again, unless this is a splash page: almost
+        # nothing to read in its own HTML (whatever TinyFish did or didn't make of it) and a
+        # link to one of them, which then leads to the real homepage.
+        splash = home.facts is not None and home.facts.word_count < SPLASH_MAX_WORDS and any(
+            self._is_homepage_alias(link.url) for link in home.links
+        )
+        home_path = unquote(urlsplit(home.url).path).lower().rstrip("/")
+        self.skip_home_aliases = home_path in ("", *HOMEPAGE_ALIASES) and not splash
         self._enqueue(home.links)
+        if not self.queue:
+            self.result.no_internal_links = True
+            logger.warning("%s: the homepage has no links that may be crawled", self.site.domain)
+            self._log_event(
+                {"reason": "no_internal_links_found", "url": home.url}, "no_internal_links_found"
+            )
 
         while self.attempts < MAX_PAGES:
             waiting = [key for key in self.queue if key not in self.done]
@@ -695,7 +744,13 @@ class _Crawl:
                 self.result.skipped.append((url, "duplicate"))
                 continue
             self.done.add(page_key(page.url))
-            self._store(page)
+            if original := self._twin_of(page):
+                logger.info("Not storing %s: same HTML as %s", page.url, original)
+                failure = FetchError("duplicate_content", f"same HTML as {original}")
+                self._store(_Page(page.url, page.status, page.via, failure=failure))
+                continue  # its links are the other page's links
+            if not self._store(page):
+                self._remember(page)
             self._enqueue(page.links)
         return self.result
 

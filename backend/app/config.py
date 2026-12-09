@@ -34,6 +34,24 @@ JS_SHELL_MAX_WORDS = 50
 JS_SHELL_MIN_GAIN_WORDS = 30
 # Legal-notice pages. Fetched first when the region's page_keywords list them.
 IMPRINT_KEYWORDS = ("impressum", "mentions légales", "note legali")
+# Query parameters that only say where a visitor came from. They never change the page, so
+# they are dropped from every address (the name is percent-decoded and lowercased first).
+TRACKING_PARAMETERS = frozenset(
+    {
+        "fbclid", "gclid", "gclsrc", "gbraid", "wbraid", "dclid", "msclkid", "yclid", "twclid",
+        "ttclid", "li_fat_id", "igshid", "srsltid", "mc_cid", "mc_eid", "_hsenc", "_hsmi", "_ga",
+        "_gl", "mkt_tok", "vero_id",
+    }
+)
+TRACKING_PREFIXES = ("utm_", "hsa_")
+# Links still holding an unrendered template are not addresses.
+TEMPLATE_MARKERS = ("{{", "{%", "<%", "${")
+# Root-level pages that are very often the homepage again (/index.html and the like are
+# always treated as it).
+HOMEPAGE_ALIASES = ("/home", "/index", "/home-page")
+# A homepage with fewer visible words than this (in its own HTML) that links to one of those
+# is a splash page ("Click to enter"): the link leads to the real homepage.
+SPLASH_MAX_WORDS = 10
 # Never requested: log-in, account and admin areas, logging out, and baskets. Each must
 # be a whole path segment (or query name or value), so /cartilage and /blog-outreach are
 # still crawled.
@@ -47,6 +65,10 @@ SKIP_LINK_SEGMENTS = frozenset(
         "accedi", "il-mio-account", "carrello",  # Italian
     }
 )
+
+
+# What .env.example used to hold; a name still set to this was never chosen.
+APP_NAME_PLACEHOLDER = "[APP_NAME]"
 
 
 class ConfigError(RuntimeError):
@@ -71,7 +93,8 @@ class Settings(BaseSettings):
     daily_send_cap: int = Field(40, ge=0)
     min_seconds_between_sends: int = Field(20, ge=0)
     smtp_verify_enabled: bool = False
-    app_name: str = Field("[APP_NAME]", min_length=1)
+    # Only ever set in backend/.env. Startup refuses it empty or still the placeholder.
+    app_name: str = ""
     default_region: str = "uae"
     sender_name: str = ""
     tinyfish_daily_limit: int = Field(500, ge=0)  # URLs per UTC day; 0 turns TinyFish off

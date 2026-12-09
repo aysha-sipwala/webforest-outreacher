@@ -1,5 +1,6 @@
 """Fakes for the crawler tests. Nothing here opens a connection."""
 
+import itertools
 import socket
 from pathlib import Path
 
@@ -51,8 +52,14 @@ class Clock:
         self.now += seconds
 
 
-def page(text="<html><head><title>A page</title></head><body>Hello</body></html>", status=200,
-         content_type="text/html", headers=None):
+_numbers = itertools.count(1)
+
+
+def page(text=None, status=200, content_type="text/html", headers=None):
+    """Without `text`, a page that differs from every other (the crawler skips twins)."""
+    if text is None:
+        text = (f"<html><head><title>A page</title></head><body>Hello<!-- {next(_numbers)} -->"
+                "</body></html>")
     return FetchResult("", status, content_type, text, headers or {})
 
 
@@ -110,4 +117,6 @@ class FakeTinyFish(PageFetcher):
             raise answer
         if isinstance(answer, FetchResult):
             return answer
-        return FetchResult(url, text=answer, content_type="text/html", final_url=url)
+        # Differs by address, as real pages do.
+        return FetchResult(url, text=f"{answer}<!-- {url} -->", content_type="text/html",
+                           final_url=url)

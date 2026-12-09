@@ -173,6 +173,18 @@ def test_env_example_lists_every_variable_with_no_secrets():
     assert values["TINYFISH_API_KEY"] == values["PAGESPEED_API_KEY"] == ""
 
 
+def test_env_example_has_no_app_name_only_a_blank_with_a_comment():
+    lines = (BACKEND_DIR / ".env.example").read_text(encoding="utf-8").splitlines()
+    [line] = [line for line in lines if line.startswith("APP_NAME=")]
+    assert line.split("=", 1)[1].strip().startswith("#")  # nothing before the comment
+    assert "crawler User-Agent and logs" in line
+    assert Settings(_env_file=BACKEND_DIR / ".env.example").app_name == ""
+
+
+def test_the_app_name_has_no_default():
+    assert Settings(_env_file=None).app_name == ""
+
+
 def test_env_example_is_a_valid_env_file():
     settings = Settings(_env_file=BACKEND_DIR / ".env.example")
     assert settings.daily_send_cap == 40

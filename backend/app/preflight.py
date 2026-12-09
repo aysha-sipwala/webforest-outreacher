@@ -11,7 +11,14 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from app.config import ConfigError, Region, Settings, load_email_providers, load_regions
+from app.config import (
+    APP_NAME_PLACEHOLDER,
+    ConfigError,
+    Region,
+    Settings,
+    load_email_providers,
+    load_regions,
+)
 from app.db import DATA_DIR, DamagedDatabaseError, MigrationError, check_database
 
 _NOT_UTF8 = "backend/.env is not UTF-8 text. Open it in your editor and save it as UTF-8."
@@ -90,6 +97,12 @@ def run_preflight(settings: Settings | None = None, data_dir: Path = DATA_DIR) -
         raise ConfigError(
             "SENDER_NAME is missing or empty. Set it in backend/.env (copy .env.example "
             "if the file doesn't exist): it is the name recipients see."
+        )
+    if settings.app_name.strip() in ("", APP_NAME_PLACEHOLDER):
+        raise ConfigError(
+            f"APP_NAME is missing, empty or still {APP_NAME_PLACEHOLDER}. Set it in backend/.env "
+            "(copy .env.example if the file doesn't exist): it is the app's name, used in the "
+            "crawler's User-Agent and in logs."
         )
     regions = load_regions()
     if settings.default_region not in regions:

@@ -24,7 +24,7 @@ from crawl_support import (  # noqa: F401  (no_network is a fixture)
 pytestmark = pytest.mark.usefixtures("no_network")
 
 URL = "https://acme.ae/about"
-AGENT = "[APP_NAME]/1.0 (website audit crawler)"
+AGENT = "TestApp/1.0 (website audit crawler)"
 KEY = "test-key-not-real"
 
 
@@ -110,6 +110,58 @@ def test_a_broken_content_encoding_is_a_decode_error():
     with pytest.raises(FetchError) as error:
         broken.fetch(URL)
     assert error.value.kind == "decode"
+
+
+FILES = [
+    (b"%PDF-1.7\n%\xe2\xe3", "application/pdf"),
+    (b"\x89PNG\r\n\x1a\n\x00\x00", "image/png"),
+    (b"GIF89a\x01\x00", "image/gif"),
+    (b"GIF87a\x01\x00", "image/gif"),
+    (b"\xff\xd8\xff\xe0\x00\x10JFIF", "image/jpeg"),
+    (b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp"),
+    (b"PK\x03\x04\x14\x00", "application/zip"),
+    (b"\x1f\x8b\x08\x00", "application/gzip"),
+    (b"\x00\x00\x00\x18ftypmp42", "video/mp4"),
+    (b"ID3\x03\x00\x00", "audio/mpeg"),
+    (b"\x7fELF\x02\x01", "application/x-executable"),
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "application/msword"),
+    (b"Rar!\x1a\x07\x00", "application/vnd.rar"),
+    (b"7z\xbc\xaf\x27\x1c\x00\x04", "application/x-7z-compressed"),
+    (b"ID3\x02\x00\x00", "audio/mpeg"),
+    (b"ID3\x04\x00\x00", "audio/mpeg"),
+    (b"OggS\x00\x02", "audio/ogg"),
+    (b"\x00\x00\x01\x00\x01\x00", "image/x-icon"),
+    (b"\x00asm\x01\x00\x00\x00", "application/wasm"),
+]
+
+
+@pytest.mark.parametrize(("body", "kind"), FILES)
+@pytest.mark.parametrize("label", ["text/html", "text/html; charset=utf-8", "application/xhtml+xml",
+                                   "text/plain", None])
+def test_a_file_labelled_as_a_page_is_reported_as_what_it_is(body, kind, label):
+    headers = {"Content-Type": label} if label else {}
+    result = answering(200, headers=headers, content=body).fetch(URL)
+    assert (result.status, result.content_type, result.text) == (200, kind, "")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"<!DOCTYPE html><title>x</title>", b"\xef\xbb\xbf<html>", b"  \n<html>", b"ID3 tags explained",
+     b"GIF89 is a format", b"%PDF is a format", b"PKI is hard", b"RIFF is a format",
+     "<html><title>Grüße</title>".encode("utf-16"), b"plain words"],
+)
+def test_real_pages_are_not_mistaken_for_files(body):
+    headers = {"Content-Type": "text/html; charset=utf-16"} if body[:2] in (b"\xff\xfe",) else {
+        "Content-Type": "text/html"}
+    result = answering(200, headers=headers, content=body).fetch(URL)
+    assert result.content_type.startswith("text/html") and result.text
+
+
+def test_robots_txt_is_never_sniffed():
+    body = b"ID3\x03\nUser-agent: *\nDisallow: /x\n"
+    result = answering(200, headers={"Content-Type": "application/octet-stream"},
+                       content=body).fetch_text(URL)
+    assert "Disallow: /x" in result.text
 
 
 def test_binary_bodies_are_not_read():
@@ -391,17 +443,19 @@ def test_with_a_key_there_is():
 
 @pytest.mark.parametrize(
     ("name", "expected"),
-    [("[APP_NAME]", "[APP_NAME]/1.0"), ("Prüf\r\nTool", "PrfTool/1.0"), ("é", "site-auditor/1.0")],
+    [("TestApp", "TestApp/1.0"), ("Prüf\r\nTool", "PrfTool/1.0"), ("é", "site-auditor/1.0")],
 )
 def test_user_agent_is_a_safe_header(name, expected):
     assert user_agent(name) == f"{expected} (website audit crawler)"
 
 
 def test_user_agent_carries_the_contact_url_from_config():
-    settings = Settings(_env_file=None, crawler_contact_url=" https://agency.example/ ")
+    settings = Settings(
+        _env_file=None, app_name="TestApp", crawler_contact_url=" https://agency.example/ "
+    )
     http, _ = build_fetchers(settings)
     assert http._client.headers["user-agent"] == (
-        "[APP_NAME]/1.0 (website audit crawler; +https://agency.example/)"
+        "TestApp/1.0 (website audit crawler; +https://agency.example/)"
     )
 
 

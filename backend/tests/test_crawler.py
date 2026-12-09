@@ -50,6 +50,7 @@ class Run:
                 [self.audit_id, url, region, utc_now(), utc_now()],
             )
             conn.commit()
+        settings.setdefault("app_name", "TestApp")
         self.site = FakeSite(routes, self.clock, takes)
         return crawl_site(
             self.audit_id,
@@ -285,7 +286,7 @@ def test_words_in_the_contact_url_do_not_select_robots_rules(run):
 
 
 def test_rules_for_this_crawler_by_name_are_obeyed(run):
-    rules = "User-agent: [APP_NAME]\nDisallow: /\n\nUser-agent: *\nDisallow:\n"
+    rules = "User-agent: TestApp\nDisallow: /\n\nUser-agent: *\nDisallow:\n"
     assert "robots.txt doesn't allow" in run.fails({HOME + "robots.txt": robots(rules)})
     assert run.site.pages_requested == []
 
@@ -1321,3 +1322,299 @@ def test_an_unexpected_error_on_one_page_does_not_stop_the_crawl(run, monkeypatc
 )
 def test_homepage_that_is_not_a_page(run, answer, message):
     assert run.fails({HOME: answer}) == message
+
+
+# --- the homepage written another way --------------------------------------
+
+
+# Enough to read that the page is not a splash page (that needs fewer than ten words).
+WORDS = "<p>" + "welcome to the clinic " * 5 + "</p>"
+
+
+@pytest.mark.parametrize(
+    "alias",
+    ["/home", "/index", "/index.html", "/index.php", "/home-page", "/Home/", "/INDEX.HTML",
+     "/home-page/", "/Index", "https://www.acme.ae/home", "http://acme.ae/index.php"],
+)
+def test_the_homepage_written_another_way_is_not_fetched_again(run, alias):
+    run({HOME: linking(alias, "/about", extra=WORDS), HOME + "about": page()})
+    assert run.site.pages_requested == [HOME, HOME + "about"]
+
+
+@pytest.mark.parametrize(
+    "other", ["/home?x=1", "/en/home", "/homes", "/index-2", "/home-page-2", "/about/home", "/index/x"],
+)
+def test_pages_that_only_look_like_the_homepage_are_fetched(run, other):
+    run({HOME: linking(other), HOME + other[1:]: page()})
+    assert run.site.pages_requested == [HOME, HOME + other[1:]]
+
+
+def test_a_site_that_redirects_to_its_home_page_does_not_fetch_it_twice(run):
+    run({HOME: redirect("/home"),
+         HOME + "home": linking("/", "/index", "/home", "/about", extra=WORDS),
+         HOME + "about": page()})
+    assert run.site.pages_requested == [HOME, HOME + "home", HOME + "about"]
+    assert run.audit()["final_url"] == HOME + "home"
+
+
+def test_a_homepage_in_another_language_folder_does_not_hide_a_real_home_page(run):
+    run({HOME: redirect("/en/"), HOME + "en/": linking("/home", "/about"),
+         HOME + "home": page(), HOME + "about": page()})
+    assert HOME + "home" in run.site.pages_requested
+
+
+@pytest.mark.parametrize("enter", ["/home", "/index", "/home-page"])
+def test_an_image_only_splash_page_still_leads_to_its_real_homepage(run, enter):
+    splash = ('<html><head><title>Welcome</title></head><body>'
+              f'<a href="{enter}"><img src="enter.jpg" alt="Enter"></a></body></html>')
+    run({HOME: page(splash), HOME + enter[1:]: linking("/contact"), HOME + "contact": page()})
+    assert run.site.pages_requested == [HOME, HOME + enter[1:], HOME + "contact"]
+
+
+# --- the same HTML twice ----------------------------------------------------
+
+
+def twin_of(*links):
+    return linking(*links).text
+
+
+def test_a_page_with_the_html_of_a_stored_page_is_not_stored_again_and_says_why(run):
+    same = twin_of("/c")
+    result = run({HOME: linking("/a", "/b"), HOME + "a": page(same), HOME + "b": page(same),
+                  HOME + "c": page()})
+
+    assert run.site.pages_requested == [HOME, HOME + "a", HOME + "b", HOME + "c"]
+    twin = run.row(HOME + "b")
+    assert twin["fetch_error"] == f"duplicate_content: same HTML as {HOME}a"
+    assert (twin["raw_html_path"], twin["title"], twin["word_count"], twin["blocked"]) == (
+        None, None, None, 0)
+    assert run.row(HOME + "a")["fetch_error"] is None
+    assert run.audit()["pages_crawled"] == 3  # the homepage, /a and /c
+    assert result.pages[2].fetch_error == twin["fetch_error"]
+    assert result.skipped == []
+
+
+def test_a_page_identical_to_the_homepage_is_not_stored_again(run):
+    home_html = twin_of("/start")
+    run({HOME: page(home_html), HOME + "start": page(home_html)})
+    assert run.row(HOME + "start")["fetch_error"] == f"duplicate_content: same HTML as {HOME}"
+    assert run.audit()["pages_crawled"] == 1
+
+
+def test_the_links_of_a_twin_are_not_followed(run):
+    # A relative link means something different on each page, so only following the twin's
+    # links would ever request /b/deep.
+    same = twin_of("deep")
+    run({HOME: linking("/a/", "/b/"), HOME + "a/": page(same), HOME + "b/": page(same),
+         HOME + "a/deep": page(), HOME + "b/deep": page()})
+    assert run.site.pages_requested == [HOME, HOME + "a/", HOME + "b/", HOME + "a/deep"]
+    assert run.row(HOME + "b/")["fetch_error"] == f"duplicate_content: same HTML as {HOME}a/"
+
+
+def test_twins_still_use_up_page_slots(run):
+    same = twin_of()
+    paths = [f"p{n}" for n in range(40)]
+    run({HOME: linking(*paths)} | {HOME + path: page(same) for path in paths})
+    assert len(run.rows()) == len(run.site.pages_requested) == 15
+    assert run.audit()["pages_crawled"] == 2  # the homepage, and the first copy
+
+
+def test_html_that_differs_even_slightly_is_a_different_page(run):
+    run({HOME: linking("/a", "/b"), HOME + "a": page("<html><title>t</title><p>same</p></html>"),
+         HOME + "b": page("<html><title>t</title><p>same</p> </html>")})
+    assert run.audit()["pages_crawled"] == 3
+
+
+def test_unrendered_shells_are_not_twins_of_each_other(run):
+    run(js_site("about", "contact", "team"))  # no TinyFish: three identical shells
+    assert [r["fetch_error"] for r in run.rows()] == [None] * 4
+    assert run.audit()["pages_crawled"] == 4
+
+
+def test_rendered_pages_with_the_same_text_are_twins(run):
+    same = FetchResult("", text=RENDERED)
+    tinyfish = FakeTinyFish(lambda url: FetchResult(url, text=same.text, final_url=url))
+    run(js_site("about", "contact"), tinyfish=tinyfish)
+    assert len(tinyfish.urls) == 2
+    assert run.row(HOME + "about")["fetch_error"] is None
+    assert run.row(HOME + "contact")["fetch_error"] == f"duplicate_content: same HTML as {HOME}about"
+
+
+def test_the_raw_html_counts_too_not_just_the_rendered_text(run):
+    """Two shells that differ, rendered to the very same text, are still two pages."""
+    first = fixture("js_shell.html")
+    second = first.replace("</head>", "<meta name='x' content='another page'></head>")
+    assert first != second
+    tinyfish = FakeTinyFish(lambda url: FetchResult(url, text=RENDERED, final_url=url))
+    run({HOME: linking("/about", "/contact"), HOME + "about": page(first),
+         HOME + "contact": page(second)}, tinyfish=tinyfish)
+    assert len(tinyfish.urls) == 2
+    assert run.row(HOME + "about")["fetch_error"] is None
+    assert run.row(HOME + "contact")["fetch_error"] is None
+    assert run.audit()["pages_crawled"] == 3
+
+
+def test_rendered_pages_with_different_text_are_different_pages(run):
+    run(js_site("about", "contact"), tinyfish=FakeTinyFish(RENDERED))  # the double differs by URL
+    assert [r["fetch_error"] for r in run.rows()] == [None] * 3
+
+
+def test_a_page_that_could_not_be_saved_is_not_the_original_of_a_later_twin(run, monkeypatch):
+    same = twin_of()
+    disk_full_on_write(monkeypatch, 2)  # the homepage is written first, then /a fails
+    run({HOME: linking("/a", "/b"), HOME + "a": page(same), HOME + "b": page(same)})
+
+    assert run.row(HOME + "a")["fetch_error"] == "save_failed: No space left on device"
+    assert run.row(HOME + "b")["fetch_error"] is None  # not "same HTML as /a", which isn't stored
+    assert run.row(HOME + "b")["raw_html_path"]
+    assert run.audit()["pages_crawled"] == 2
+
+
+def test_a_page_the_database_refused_is_not_the_original_of_a_later_twin(run):
+    refuse_inserts(run, "NEW.url LIKE '%/a' AND NEW.raw_html_path IS NOT NULL")
+    same = twin_of()
+    run({HOME: linking("/a", "/b"), HOME + "a": page(same), HOME + "b": page(same)})
+    assert run.row(HOME + "a")["fetch_error"].startswith("save_failed")
+    assert run.row(HOME + "b")["fetch_error"] is None
+
+
+def test_a_saved_page_is_remembered_even_when_it_was_the_last_thing_that_worked(run):
+    same = twin_of()
+    run({HOME: linking("/a", "/b"), HOME + "a": page(same), HOME + "b": page(same)})
+    assert run.row(HOME + "b")["fetch_error"] == f"duplicate_content: same HTML as {HOME}a"
+
+
+# --- splash pages ------------------------------------------------------------
+
+ANALYTICS = ('<script async src="https://www.googletagmanager.com/gtag/js?id=G-1"></script>'
+             "<script>window.dataLayer = []; function gtag(){dataLayer.push(arguments)}</script>")
+
+
+def splash_page(link, *, script="", words=""):
+    return page(f"<html><head><title>Welcome</title>{script}</head><body>{words}"
+                f'{link}</body></html>')
+
+
+ENTER_IMAGE = '<a href="/home"><img src="enter.jpg" alt="Enter"></a>'
+ENTER_TEXT = '<a href="/home">Click to enter</a>'
+REAL_HOME = {HOME + "home": linking("/contact"), HOME + "contact": page()}
+FOLLOWED = [HOME, HOME + "home", HOME + "contact"]
+
+
+def test_a_splash_page_with_analytics_and_no_tinyfish_key_leads_to_its_homepage(run):
+    run({HOME: splash_page(ENTER_IMAGE, script=ANALYTICS)} | REAL_HOME, tinyfish=None)
+    assert run.site.pages_requested == FOLLOWED
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [FetchResult("", text="", final_url=HOME), FetchError("empty_content"),
+     FetchError("bot_blocked"), TinyFishUnavailable("HTTP 429"), "   "],
+    ids=["nothing", "empty_content", "bot_blocked", "unavailable", "blank_text"],
+)
+def test_a_splash_page_leads_to_its_homepage_whatever_tinyfish_does(run, answer):
+    if answer == "   ":
+        answer = FetchResult("", text="   ", final_url=HOME)
+    tinyfish = FakeTinyFish(answer)
+    run({HOME: splash_page(ENTER_IMAGE, script=ANALYTICS)} | REAL_HOME, tinyfish=tinyfish)
+    assert tinyfish.urls == [HOME]  # it was asked, and had nothing to say
+    assert run.site.pages_requested == FOLLOWED
+
+
+def test_a_splash_page_that_tinyfish_renders_still_leads_to_its_homepage(run):
+    tinyfish = FakeTinyFish("<p>" + "welcome " * 60 + "</p>")
+    run({HOME: splash_page(ENTER_IMAGE, script=ANALYTICS)} | REAL_HOME, tinyfish=tinyfish)
+    assert run.row(HOME)["fetched_via"] == "tinyfish"
+    assert run.site.pages_requested == FOLLOWED
+
+
+@pytest.mark.parametrize("link", [ENTER_TEXT, ENTER_IMAGE])
+def test_a_click_to_enter_page_without_a_script_leads_to_its_homepage(run, link):
+    run({HOME: splash_page(link)} | REAL_HOME)
+    assert run.site.pages_requested == FOLLOWED
+
+
+@pytest.mark.parametrize("enter", ["/home", "/index", "/home-page"])
+def test_every_alias_is_followed_from_a_splash_page(run, enter):
+    link = f'<a href="{enter}">Enter</a>'
+    run({HOME: splash_page(link, script=ANALYTICS), HOME + enter[1:]: linking("/contact"),
+         HOME + "contact": page()})
+    assert run.site.pages_requested == [HOME, HOME + enter[1:], HOME + "contact"]
+
+
+def test_a_page_with_ten_visible_words_is_not_a_splash_page(run):
+    nine, ten = "one two three four five six seven eight nine ", "one two three four five six seven eight nine ten "
+    for words, fetched in [(nine, True), (ten, False)]:
+        run({HOME: splash_page(ENTER_TEXT.replace("Click to enter", ""), words=words)}
+            | REAL_HOME)
+        assert (HOME + "home" in run.site.pages_requested) is fetched, words
+
+
+def test_a_page_with_words_and_a_script_keeps_treating_home_as_the_homepage(run):
+    words = "<p>" + "welcome to the clinic " * 10 + "</p>"
+    run({HOME: splash_page(ENTER_TEXT, script=ANALYTICS, words=words)} | REAL_HOME)
+    assert run.site.pages_requested == [HOME]
+
+
+def test_a_thin_page_without_a_link_to_an_alias_is_not_a_splash_page(run):
+    run({HOME: splash_page('<a href="/about">About</a>', script=ANALYTICS),
+         HOME + "about": linking("/home"), HOME + "home": page()})
+    assert run.site.pages_requested == [HOME, HOME + "about"]
+
+
+# --- no links to follow -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "links",
+    ["", '<a href="#">top</a><a href="javascript:void(0)">menu</a>',
+     '<a href="mailto:a@acme.ae">mail</a><a href="https://www.facebook.com/acme">fb</a>',
+     '<a href="https://other.com/x">other</a>', '<a href="/login">in</a><a href="/cart">cart</a>',
+     f'<a href="/home">home</a><a href="/">top</a>{WORDS}', '<a href="/logo.png">logo</a>',
+     '<a href="{{ url }}">x</a>'],
+)
+def test_a_homepage_with_no_crawlable_internal_links_is_flagged(run, links):
+    html = f"<html><head><title>One pager</title></head><body><h1>Hello</h1>{links}</body></html>"
+    result = run({HOME: page(html)})
+    assert result.no_internal_links
+    assert run.audit()["pages_crawled"] == 1 and run.audit()["error"] is None
+    [logged] = run.query("SELECT event_type, detail FROM event_log WHERE audit_id = ?")
+    assert logged["event_type"] == "no_internal_links_found"
+    assert json.loads(logged["detail"]) == {"reason": "no_internal_links_found", "url": HOME}
+
+
+def test_a_homepage_with_a_link_to_follow_is_not_flagged(run):
+    assert not run({HOME: linking("/about"), HOME + "about": page()}).no_internal_links
+    assert run.query("SELECT * FROM event_log WHERE audit_id = ?") == []
+
+
+def test_the_event_is_logged_once_with_the_final_homepage_address(run):
+    run({HOME: redirect("https://www.acme.ae/en/"), "https://www.acme.ae/en/": page()})
+    [event] = run.events()
+    assert event == {"reason": "no_internal_links_found", "url": "https://www.acme.ae/en/"}
+
+
+def test_a_crawl_does_not_fail_if_the_event_cannot_be_logged(run):
+    with closing(connect(run.db_path)) as conn:
+        conn.execute("DROP TABLE event_log")
+    assert run({HOME: page()}).no_internal_links
+    assert len(run.rows()) == 1
+
+
+def test_an_unreadable_shell_menu_is_flagged_and_a_rendered_one_is_not(run):
+    assert run({HOME: page(fixture("js_shell.html"))}).no_internal_links
+    result = run({HOME: page(fixture("js_shell.html")), HOME + "about-us": page()},
+                 tinyfish=FakeTinyFish(fixture("rendered.html")))
+    assert not result.no_internal_links
+
+
+def test_a_file_labelled_as_a_page_fails_alone(run):
+    pdf = (200, {"Content-Type": "text/html"}, b"%PDF-1.4\n" + b"x" * 200)
+    http, _ = served({"/": html_page('<a href="/menu">m</a><a href="/contact">c</a>'),
+                      "/menu": pdf, "/contact": html_page("Contact")})
+    tinyfish = FakeTinyFish("<p>never</p>")
+    run({}, http=http, tinyfish=tinyfish)
+    row = run.row(HOME + "menu")
+    assert row["fetch_error"] == "not_html: application/pdf" and row["http_status"] == 200
+    assert (row["raw_html_path"], row["title"], row["word_count"]) == (None, None, None)
+    assert run.row(HOME + "contact")["raw_html_path"] and tinyfish.urls == []

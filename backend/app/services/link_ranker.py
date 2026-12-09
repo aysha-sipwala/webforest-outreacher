@@ -2,10 +2,11 @@
 
 import re
 import unicodedata
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from app.config import IMPRINT_KEYWORDS, SKIP_LINK_SEGMENTS
 from app.services.page_parser import Link
+from app.services.urls import unquote_path
 
 IMPRINT, KEYWORD, FOOTER, OTHER = range(4)
 
@@ -23,7 +24,8 @@ _MAX_WORDS = 5
 def _variants(text: str) -> set[str]:
     """Plain forms of a name, so "Über uns" matches both /ueber-uns and /uber-uns."""
     forms = set()
-    lowered = unicodedata.normalize("NFC", text).casefold()
+    # U+0640 (tatweel) only stretches Arabic words: "مـن" is "من".
+    lowered = unicodedata.normalize("NFC", text).casefold().replace("\u0640", "")
     for form in (lowered, lowered.translate(_UMLAUTS)):
         letters = unicodedata.normalize("NFKD", form)
         letters = "".join(c for c in letters if not unicodedata.combining(c))
@@ -48,8 +50,8 @@ def _matches(keyword: str, names: set[str]) -> bool:
 def is_closed_area(url: str) -> bool:
     """A log-in, account, admin or basket address."""
     parts = urlsplit(url)
-    names = [_PAGE_EXTENSION.sub("", s) for s in unquote(parts.path).lower().split("/")]
-    names += re.split(r"[&=/]", unquote(parts.query).lower())
+    names = [_PAGE_EXTENSION.sub("", s) for s in unquote_path(parts.path).lower().split("/")]
+    names += re.split(r"[&=/]", unquote_path(parts.query).lower())
     return not SKIP_LINK_SEGMENTS.isdisjoint(names)
 
 
@@ -59,7 +61,7 @@ def should_skip(url: str) -> bool:
 
 
 def rank(link: Link, page_keywords: list[str]) -> int:
-    segments = unquote(urlsplit(link.url).path).split("/")
+    segments = unquote_path(urlsplit(link.url).path).split("/")
     names = set()
     for text in [link.text, *(_PAGE_EXTENSION.sub("", s) for s in segments)]:
         names |= _variants(text)

@@ -68,6 +68,40 @@ class PageFetcher(ABC):
         pass
 
 
+# The first bytes of files that are sometimes served as text/html.
+_SIGNATURES = (
+    (b"%PDF-", "application/pdf"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"PK\x03\x04", "application/zip"),
+    (b"\x1f\x8b", "application/gzip"),
+    (b"Rar!\x1a\x07", "application/vnd.rar"),
+    (b"7z\xbc\xaf\x27\x1c", "application/x-7z-compressed"),
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "application/msword"),
+    (b"ID3\x02", "audio/mpeg"),
+    (b"ID3\x03", "audio/mpeg"),
+    (b"ID3\x04", "audio/mpeg"),
+    (b"OggS\x00", "audio/ogg"),
+    (b"\x7fELF", "application/x-executable"),
+    (b"\x00\x00\x01\x00", "image/x-icon"),
+    (b"\x00asm", "application/wasm"),
+)
+
+
+def _sniff(body: bytes) -> str | None:
+    """The type of a file by its first bytes, or None if it could be a web page."""
+    for signature, kind in _SIGNATURES:
+        if body.startswith(signature):
+            return kind
+    if body[:4] == b"RIFF" and body[8:12] in (b"WEBP", b"WAVE", b"AVI "):
+        return {b"WEBP": "image/webp", b"WAVE": "audio/wav", b"AVI ": "video/avi"}[body[8:12]]
+    if body[4:8] == b"ftyp":
+        return "video/mp4"
+    return None
+
+
 def _is_text(content_type: str) -> bool:
     return content_type == "" or content_type.startswith("text/") or "html" in content_type
 
@@ -179,6 +213,10 @@ class HttpxFetcher(PageFetcher):
                             raise FetchError("too_large")
                         if self._clock() > deadline:
                             raise FetchError("timeout")
+                    # A file labelled as a page is not one. (robots.txt is read as it is.)
+                    kind = None if any_type else _sniff(bytes(body))
+                    if kind:
+                        return FetchResult(url, status, kind, "", headers)
                     # A bad charset must not cost us the rules in robots.txt.
                     text = _decode(bytes(body), response.charset_encoding, lenient=any_type)
                 return FetchResult(url, status, content_type, text, headers)
