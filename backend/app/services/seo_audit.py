@@ -36,6 +36,7 @@ from bs4 import BeautifulSoup
 from protego import Protego
 
 from app.config import (
+    FINDING_SEVERITIES,
     SEO_ALT_MISSING_MAX_PERCENT,
     SEO_EMAIL_QUOTE_MAX_CHARS,
     SEO_EMAIL_QUOTE_MAX_WORDS,
@@ -44,7 +45,6 @@ from app.config import (
     SEO_KEYWORDS_MAX_TERMS,
     SEO_MAX_SITEMAPS_CHECKED,
     SEO_PSI_SEO_MIN_SCORE,
-    SEO_SEVERITIES,
     SEO_THIN_CONTENT_MIN_WORDS,
     SEO_TITLE_BROAD_MIN_SEPARATORS,
     SEO_TITLE_MAX_LENGTH,
@@ -103,6 +103,27 @@ class _NotMeasured(Exception):
 # --- text ------------------------------------------------------------------
 
 
+_TRAILING_ESCAPES = re.compile(r"(?:%[0-9A-Fa-f]{2})+$")
+_PARTIAL_ESCAPE = re.compile(r"%[0-9A-Fa-f]?$")
+
+
+def _whole_escapes(text: str) -> str:
+    """Never end in the middle of an address's %XX escape, or of a letter written as several."""
+    last = text.split()[-1] if text.split() else ""
+    if "/" not in last:
+        return text  # prose such as "100%" is not an address
+    text = _PARTIAL_ESCAPE.sub("", text)
+    run = _TRAILING_ESCAPES.search(text)
+    if run:
+        data = bytes.fromhex(run.group(0).replace("%", ""))
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            if exc.end == len(data) and "unexpected end" in exc.reason:
+                text = text[: run.start() + 3 * exc.start]  # the letter's last bytes are missing
+    return text
+
+
 def _short(text: str, max_chars: int, max_words: int | None = None) -> str:
     """The start of `text`, with an ellipsis if anything was cut."""
     words = text.split()
@@ -111,7 +132,7 @@ def _short(text: str, max_chars: int, max_words: int | None = None) -> str:
         words, cut = words[:max_words], True
     text = " ".join(words)
     if len(text) > max_chars:
-        text, cut = text[:max_chars].rstrip(), True
+        text, cut = _whole_escapes(text[:max_chars].rstrip()), True
     return text + ("…" if cut else "")
 
 
@@ -127,27 +148,35 @@ def _email_quote(text: str) -> str:
 def _render(texts: dict[str, FindingText], code: str, values: dict) -> tuple[str, str]:
     """The email label and detail for a code. Raises if a template needs a missing value."""
     template = texts[code]
-    label = _PLACEHOLDER.sub(lambda m: str(values[m[1]]), template.email_label)
-    detail = _PLACEHOLDER.sub(lambda m: str(values[m[1]]), template.email_detail)
+    one = values.get("count") == 1  # "1 link leads", not "1 links lead"
+    label_text = (one and template.email_label_one) or template.email_label
+    detail_text = (one and template.email_detail_one) or template.email_detail
+    label = _PLACEHOLDER.sub(lambda m: str(values[m[1]]), label_text)
+    detail = _PLACEHOLDER.sub(lambda m: str(values[m[1]]), detail_text)
     return label, detail
 
 
 def _make(texts: dict[str, FindingText], code: str, page_url: str, evidence: str, **values):
     label, detail = _render(texts, code, values)
-    return SeoFinding(code, SEO_SEVERITIES[code], page_url, evidence, label, detail)
+    return SeoFinding(code, FINDING_SEVERITIES[code], page_url, evidence, label, detail)
 
 
-def psi_seo_finding(score: int | None, page_url: str) -> SeoFinding | None:
+def psi_seo_finding(
+    score: int | None, page_url: str, strategy: str | None = None
+) -> SeoFinding | None:
     """Hook for ticket B3: the finding for a PageSpeed SEO score, or None.
 
     B3 owns the PageSpeed request. A score of None means "not measured" (spec Section 17):
     nothing is reported then. B3 stores the result itself, and this audit leaves
-    `SEO_PSI_SEO_SCORE` rows alone when it re-runs.
+    `SEO_PSI_SEO_SCORE` rows alone when it re-runs. `strategy` ("mobile" or "desktop") says
+    which run the score came from, and is added to the evidence.
     """
     if score is None or score >= SEO_PSI_SEO_MIN_SCORE:
         return None
     texts = load_finding_texts()
     evidence = f"PageSpeed Insights SEO score for {page_url}: {score}/100"
+    if strategy:
+        evidence += f" ({strategy})"
     return _make(texts, "SEO_PSI_SEO_SCORE", page_url, evidence, score=score)
 
 

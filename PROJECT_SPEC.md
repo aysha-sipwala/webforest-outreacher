@@ -39,7 +39,7 @@ These apply to every feature, every agent, every ticket:
 - **Crawler:** homepage + up to ~15 internal pages, prioritising About, Team, Our Story, Leadership, Contact, Founder, and footer-linked pages.
 - **Design audit** (rule-based, Section 10).
 - **SEO audit** (rule-based, Section 11).
-- **Homepage screenshot** (desktop + mobile) via local Playwright, shown on the review screen.
+- **Homepage screenshot** (desktop + mobile), taken from the PageSpeed Insights response, shown on the review screen. No screenshot if PageSpeed gives none.
 - **Contact finder** (Section 12): name + role of the most relevant person.
 - **Email finder, free methods only** (Section 13), each result labelled Verified / Likely / Guess / Generic.
 - **Templates:** Aysha stores one or more email templates with placeholders (Section 14). She picks one per send.
@@ -75,7 +75,7 @@ These apply to every feature, every agent, every ticket:
 | Web search | **TinyFish Search API** | Free. Used only for finding the founder/decision-maker (Section 12). |
 | HTML parsing | BeautifulSoup4 + lxml | |
 | Page speed / mobile | **Google PageSpeed Insights API v5** | Free with an API key. Mobile + desktop strategy. |
-| Screenshots | **Playwright (Chromium), running locally** | Free. Don't use TinyFish Browser (paid). |
+| Screenshots | **From the PageSpeed Insights response** (`final-screenshot`, plus the full-page image when present) | Free, and no browser to install or run. Changed 2026-12-10: the local Playwright renderer was removed (KI-37). Don't use TinyFish Browser (paid). |
 | DNS / MX | dnspython | For email-domain checks |
 | Email sending | **Gmail API** (`google-api-python-client`, `google-auth-oauthlib`) | OAuth scopes `gmail.send` + `gmail.readonly` (read is used only for the opt-out reply check, Section 15a) |
 | Background jobs | FastAPI `BackgroundTasks` + a status column | Polled by the UI. No Celery/Redis needed for one-at-a-time. |
@@ -123,7 +123,7 @@ The file is `backend/.env`; relative paths resolve against `backend/`. The front
 
 ```
 [Enter URL] → POST /audits
-     ↓  (background: crawl → design audit → SEO audit → screenshot → contact → email)
+     ↓  (background: crawl → design audit, with screenshots → SEO audit → contact → email)
 [Progress page, polls GET /audits/{id} every 2s]
      ↓  status = completed
 [Review screen]
@@ -263,14 +263,16 @@ Each check produces a finding with a fixed `code`, `severity`, `evidence`, and `
 | `DESIGN_NO_HTTPS` | Final URL is http, or HTTPS redirect missing | high |
 | `DESIGN_MIXED_CONTENT` | HTTPS page loads http:// assets | medium |
 | `DESIGN_OLD_COPYRIGHT` | Footer copyright year ≤ current year − 2 | low |
-| `DESIGN_BROKEN_LINKS` | ≥ 1 internal link returns 4xx/5xx (checked only on crawled pages, HEAD requests, capped) | medium |
-| `DESIGN_BROKEN_IMAGES` | ≥ 1 `<img>` returns 4xx | medium |
+| `DESIGN_BROKEN_LINKS` | ≥ 1 internal link returns **404 or 410** (nothing else counts; checked only on crawled pages, HEAD requests, capped) | medium |
+| `DESIGN_BROKEN_IMAGES` | ≥ 1 `<img>` returns **404 or 410** | medium |
 | `DESIGN_HEAVY_IMAGES` | Any image > 500 KB (from PSI diagnostics) | medium |
-| `DESIGN_OUTDATED_TECH` | jQuery < 3, Flash/`<object>`, layout `<table>`s, `<marquee>`, `<font>` tags | low |
+| `DESIGN_OUTDATED_TECH` | jQuery < 3, Flash/`<object>`, layout `<table>`s, `<marquee>`, `<font>` tags. A jQuery version is read only from the file name (`jquery-1.12.4.min.js`), a `/jquery/1.12.4/` folder, or `ver=` on WordPress's `/wp-includes/js/jquery/` file; if it is not certain, nothing is reported | low |
 | `DESIGN_NO_FAVICON` | No favicon | low |
-| `DESIGN_SMALL_TAP_TARGETS` | PSI "tap targets not sized appropriately" fails | low |
-| `DESIGN_FREE_EMAIL_ON_SITE` | Site lists a free email (gmail.com, yahoo.com, hotmail.com, outlook.com, rediffmail.com) as its contact. Label: "{provider} address on a business site" (Gmail, Yahoo, etc., as found) | medium |
-| `DESIGN_NO_CTA_ABOVE_FOLD` | No visible button/link with contact/book/call/quote words in the first ~800px of the mobile screenshot (DOM-position heuristic via Playwright) | low |
+| ~~`DESIGN_SMALL_TAP_TARGETS`~~ | **Removed in v1:** Lighthouse no longer reports tap targets, so the check could never be measured. | n/a |
+| `DESIGN_FREE_EMAIL_ON_SITE` | Site lists a free email (gmail.com, yahoo.com, hotmail.com, outlook.com, rediffmail.com) as its contact. "As its contact" means the address is on a contact page, or is presented as the business's own: in the footer, site header, `<address>` or a contact block, after a label such as "Email:" or "Contact us at", or as the business's `email` in structured data. An address in a testimonial, review, comment, quotation, example or ordinary page text does not count. Only those five domains: not internet providers' addresses, and not `email_providers.yaml` (Section 15). Label: "{provider} address on a business site" (Gmail, Yahoo, etc., as found) | medium |
+| ~~`DESIGN_NO_CTA_ABOVE_FOLD`~~ | **Removed in v1:** needs a real browser; false-claim risk. | n/a |
+
+**PageSpeed answers and screenshots:** a PageSpeed run counts only if Lighthouse ended on the audited site (its domain or a subdomain of it); otherwise it is "not measured" and its screenshot is not kept. Screenshots are saved as `data/screenshots/<audit_id>/<device>.jpg` (the first screen, named in the audit row) and `<device>-full.webp` (the whole page, when sent), each in the format received. A run whose final address cannot be read is also "not measured". A picture is kept only if it starts and ends like a JPEG, PNG or WebP and is at least 500 bytes. The API key is removed from every PageSpeed answer before it is read, logged or stored.
 
 **Not in v1:** subjective "looks outdated" judgments. These need an AI vision model (paid). Planned later as an optional flag (Section 21).
 
@@ -584,7 +586,7 @@ This logic is the core "agentic" part. Aysha should be able to explain and rebui
 | The homepage has no links that may be crawled | Not an error. Log a `no_internal_links_found` event and flag the crawl result (`no_internal_links`) |
 | robots.txt sets a `Crawl-delay` | Honour it in full, never under 1s. The crawl time budget limits the total: a page isn't started if its wait would reach the budget. If one wait is longer than the whole budget, don't crawl: fail the audit with a message saying so |
 | PageSpeed API error / timeout (60s) | Skip PSI-based findings; mark them "not measured" (don't invent scores); audit still completes |
-| Playwright screenshot fails | Continue without the screenshot |
+| PageSpeed gives no screenshot, or it cannot be saved | Continue without the screenshot; nothing else is put in its place |
 | Gmail token expired | "Reconnect Gmail" banner; send returns 401 with a clear message |
 | Gmail API error | Draft `failed` with the error stored; nothing marked as sent; retry allowed |
 | Any check throws | Catch per check, log it, continue the other checks. One broken check must not fail the whole audit. |
@@ -616,9 +618,10 @@ Two apps in one repo, both running locally: **backend** (FastAPI, `http://localh
 │   │   │   ├── fetcher.py   ← PageFetcher interface: TinyFishFetcher, HttpxFetcher
 │   │   │   ├── crawler.py
 │   │   │   ├── design_audit.py
+│   │   │   ├── contact_emails.py ← which addresses are the business's contact
 │   │   │   ├── seo_audit.py
 │   │   │   ├── pagespeed.py
-│   │   │   ├── screenshot.py
+│   │   │   ├── screenshot.py ← saves the pictures PageSpeed sends
 │   │   │   ├── contact_finder.py
 │   │   │   ├── email_finder.py
 │   │   │   ├── decision.py  ← Section 16
@@ -678,7 +681,7 @@ Same workflow as the previous project: **Coder → Reviewer → fix → Tester**
 | B0 | **Scaffold:** FastAPI app, CORS (localhost:3000 only), config + `regions.yaml` (UAE, CH, other) + `email_providers.yaml`, SQLite + migrations for all Section 8 tables, `.env.example`, `.gitignore`, `/health` (decisions in 20a) | — | Not started |
 | B1 | **Fetcher + crawler:** `PageFetcher` interface (TinyFish + httpx), robots.txt, page prioritisation (incl. Impressum + multilingual pages), 15-page cap, delays, store `pages` | B0 | Not started |
 | B2 | **SEO audit** (Section 11) + findings storage + `email_label`/`email_detail` templates | B1 | Not started |
-| B3 | **Design audit** (Section 10): PageSpeed client, HTML checks, Playwright screenshots | B1 | Not started |
+| B3 | **Design audit** (Section 10): PageSpeed client, HTML checks, screenshots from PageSpeed | B1 | Not started |
 | B4 | **Contact finder** (Section 12) incl. multilingual roles, Impressum, TinyFish Search fallback, evaluate TinyEnrich | B1 | Not started |
 | B5 | **Email finder** (Section 13) incl. MX, pattern guessing, optional SMTP check | B4 | Not started |
 | B6 | **Audit orchestration:** `POST /audits` background job, status updates, error handling (Section 17), decision step (Section 16), region warnings, `GET /audits/{id}`, screenshot, rerun, skip and `PATCH` contact routes | B2, B3, B5 | Not started |
@@ -866,3 +869,22 @@ Targets change often, so everything country-specific lives in `app/config_files/
 | KI-21 | 2026-12-09 | (B2) Word counts split on spaces, so `SEO_THIN_CONTENT` is skipped for pages in Chinese, Japanese, Korean or Thai (`lang` zh, ja, ko, th). A page in one of those languages with no `lang` attribute could still be wrongly reported as thin. | Open, not fixed |
 | KI-22 | 2026-12-09 | (B2) Interpretations of Section 11 where the spec is open: key pages are those whose address matches the region's `page_keywords` (link text isn't stored); alt text is judged across all pages read, and `alt=""` counts as missing (tracking pixels, `role=presentation`/`aria-hidden` and source-less images don't count); `SEO_NO_OG_TAGS` fires if `og:title` or `og:image` is missing; `SEO_NO_SCHEMA` passes if any page read has JSON-LD, microdata or RDFa; title separators are `,` (not inside a number), `\|`, `&` and a dash with spaces around it. | Resolved 2026-12-09: confirmed by Aysha as implemented |
 | KI-23 | 2026-12-09 | (B2) At most one finding per code per audit: with several affected pages, `page_url` is the first (homepage first) and the evidence names the others. The crawler doesn't store robots.txt, so B2 fetches `/robots.txt` and the sitemap itself (with the crawler's politeness rules, waiting one second before the first request because the crawler's last request time is unknown). | Accepted, by design |
+| KI-24 | 2026-12-09 | (B2 review) Redirect hops while fetching robots.txt or a sitemap count as extra requests, each with the 1s gap. The limit of 3 sitemap files counts addresses, not hops, so a chain of redirects makes the check slow (up to about 8s per file). It is slow, not impolite. | Accepted, not fixed |
+| KI-25 | 2026-12-09 | (B2 review) Not tested: a `Sitemap:` line in robots.txt with an unusable address (the "unusable address" note), and the same sitemap declared twice (it is fetched once; only the default-address case is tested). | Open, add tests when B2 is next touched |
+| KI-26 | 2026-12-09 | (B2 review) A `204` answer for robots.txt counts as "present" (any 2xx does), whereas a `204` sitemap is "not measured" (KI-19). The two files are treated differently. | Accepted, not fixed |
+| KI-27 | 2026-12-09 | (B2 review) The list of `{name}` values per code in the header comment of `finding_texts.yaml` is not guarded by a test. The real list is `FINDING_TEXT_FIELDS` in `config.py`, which is guarded (tests compare it with what the checks pass and with the shipped texts); the comment can drift from it. | Open, not fixed |
+| KI-28 | 2026-12-09 | (B2 review) robots.txt rules aimed at our own agent token (a `User-agent:` group naming this app, with its own `Disallow` or `Crawl-delay`) are not tested; only the `*` group and another robot's group are. | Open, add a test when B2 is next touched |
+| KI-29 | 2026-12-09 | (B3) `PageFetcher` gained a `head()` method (B1's fetcher touched; no schema or API change). Link, image and favicon checks use HEAD only; the default raises `unsupported`, `HttpxFetcher` implements it with the same private-address and size rules. | Accepted |
+| KI-30 | 2026-12-09 | (B3) The PageSpeed key is sent in the `X-Goog-Api-Key` header, not in the URL (verified live on 2026-12-09). That alone did not keep it out of logs: Google can quote the key back in an error message. Since 2026-12-10 the key, as written and URL-encoded, is replaced with `[redacted]` in every string of an answer before it is read, errors from the HTTP library are reported by type only, and unexpected errors are logged without their message. A value shorter than 8 characters, or with spaces or non-ASCII characters, is never sent. **Tested** with a dummy key in faked answers and errors (logs, reasons, exceptions, database and files). **Not covered:** a key written another way (shortened, base64), and what the HTTP library logs on a real connection beyond the one live run of 2026-12-10, whose debug log and saved files did not contain the key. | Closed, with the stated limits |
+| KI-31 | 2026-12-09 | (B3) Lighthouse may no longer report a `tap-targets` audit. When a PageSpeed answer has none, `DESIGN_SMALL_TAP_TARGETS` is "not measured" (never invented), so it may never fire in practice. | Closed: `DESIGN_SMALL_TAP_TARGETS` removed in v1 (decision 2026-12-09); the live run confirmed PageSpeed returns no tap-targets result. |
+| KI-32 | 2026-12-09 | (B3) Thresholds, all in `config.py`: slow below 50, LCP over 4s (mobile only), layout shift over 0.25 (worse of mobile and desktop), heavy image over 500 KiB (one finding, images from both runs merged), copyright 2 or more years old, jQuery below 3, 2 or more layout tables, links and images capped at 15 each. | Confirmed by Aysha (2026-12-10) |
+| KI-33 | 2026-12-09 | (B3) A link or image counts as broken only on HTTP 404 or 410 (`DESIGN_BROKEN_STATUSES`). Every other answer (400, 401, 403, 405, 408, 418, 429, 5xx, 520...), a timeout or a refused request proves nothing and gives no finding. Pages the crawler already fetched are judged the same way and are not asked again. | Decided 2026-12-09 (reviewer) |
+| KI-34 | 2026-12-09 | (B3) Heuristics: Flash means an `object`/`embed` pointing at `.swf`; a layout table has no heading cells and either nests or carries presentation attributes; a copyright year must sit next to a (c) sign, so a year elsewhere in the footer (phone number, founding year) is ignored. | Accepted |
+| KI-35 | 2026-12-09 | (B3) Screenshots needed the Playwright package and a Chromium download. **No longer true:** the renderer, its dependency, its install step and its opt-in browser tests were removed on 2026-12-10 (why: KI-37). | Closed: renderer removed |
+| KI-36 | 2026-12-09 | (B3) For B6: `run_design_audit` raises `ValueError` (unknown audit or an audit id that is not safe in a file path), `ConfigError` and `sqlite3.Error`; B6 must catch them. B6 passes the crawler's fetcher and a `PageSpeedClient` (or an already measured report as `psi=`, to start PageSpeed early). There is no renderer to build any more. The screenshot paths are written by a second short transaction, after the files are in place; if only that one fails, the findings stay and the audit has no screenshot. | Open, for B6 |
+| KI-37 | 2026-12-10 | (B3) **The local Playwright renderer is gone.** Four review rounds each found a new way for it to be wrong: redirects it did not check (the last through path normalisation) and "no contact button" findings that were false. Decision: remove it rather than patch it again; screenshots come from PageSpeed (KI-41) and `DESIGN_NO_CTA_ABOVE_FOLD` is dropped. **Lessons for a possible v2:** (1) Chromium follows every redirect hop after the first without asking Playwright's route handler, so a route handler alone cannot enforce the fetch rules; sockets, SharedWorkers and popups slip past it too. Block the network below the browser, not inside it. (2) The address that was checked must be byte for byte the one requested. (3) "The page has no button" cannot be proved from one render: error and bot-check pages, lost files, frames, shadow roots and late scripts all look like absence. Claim absence only with a second, independent source, or not at all. (4) A fake browser proves nothing about the real one. | Closed: renderer removed |
+| KI-38 | 2026-12-09 | (B3) `finding_texts.yaml` accepts optional `email_label_one` and `email_detail_one`, used when a finding's `count` is exactly 1 ("1 link leads to a missing page"). Same length and placeholder rules. Used by the broken-link, broken-image, mixed-content and heavy-image texts. | Accepted |
+| KI-39 | 2026-12-10 | (B3) Images on other domains (CDNs, Google-hosted files) are not checked for broken links: `DESIGN_BROKEN_IMAGES` only asks the site's own addresses, and the skipped count is reported as a partial note. On the clinic test site 55 images are off-domain (29 of them on the homepage), so a broken one there is missed. (Not part of the removed renderer: this still applies.) | Accepted for v1 |
+| KI-40 | 2026-12-10 | (B3) When a render could be trusted enough to say a contact button was missing. **No longer applies:** there is no render and no such finding (KI-37, lesson 3). | Closed: renderer removed |
+| KI-41 | 2026-12-10 | (B3) Screenshots come from PageSpeed. **The live PageSpeed response format is unverified:** no test reads a real answer (the fixtures are hand-made), and Google can change the format without notice; a missing or changed field means no screenshot or "not measured". **Observed by hand** on 2026-12-10, one measurement of vitalixpolyclinic.com (Lighthouse 13.7.0): both mobile and desktop had `lighthouseResult.audits["final-screenshot"].details.data` (JPEG, 250×498 mobile, 500×348 desktop, 8–9 KB) and `lighthouseResult.fullPageScreenshot.screenshot.data` (WebP, 412×16383 mobile, 1350×9823 desktop; **not** an audit); `finalDisplayedUrl`, `finalUrl` and `mainDocumentUrl` were all the site's homepage; scores 80 mobile, 97 desktop; all four pictures were saved and passed the whole-image check. The full-page image can be distorted: on this site its full-screen header was stretched to thousands of blank pixels (seen in an earlier run), so the audit row names the first screen. The full-page file has no column or API route. The pictures show what Google's servers were sent, which may be a consent wall or bot check that a visitor would not see (the same is true of the scores). "The same site" means the audit's domain or a subdomain of it, as for the crawler: another registrable domain is always rejected, and so is a parent or sibling of an audited subdomain (there is no public-suffix list). | Accepted for v1 |
+| KI-42 | 2026-12-10 | (B3) Deciding whether a free address is the business's contact is a heuristic over markup and a few labels (English, and some German, French, Italian and Spanish contact-page names). It leans to silence: an address shown only in a sentence on an ordinary page is not reported. It can still be wrong where a theme's markup misleads, for example a third party's address in a footer or on a contact page. | Accepted for v1 |

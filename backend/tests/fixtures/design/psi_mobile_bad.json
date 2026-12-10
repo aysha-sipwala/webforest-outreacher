@@ -1,0 +1,107 @@
+{
+ "id": "https://acme.ae/",
+ "loadingExperience": {},
+ "lighthouseResult": {
+  "requestedUrl": "https://acme.ae/",
+  "finalUrl": "https://acme.ae/",
+  "lighthouseVersion": "12.0.0",
+  "categories": {
+   "performance": {
+    "id": "performance",
+    "score": 0.34
+   },
+   "seo": {
+    "id": "seo",
+    "score": 0.72
+   }
+  },
+  "audits": {
+   "largest-contentful-paint": {
+    "id": "largest-contentful-paint",
+    "numericValue": 5234.5,
+    "numericUnit": "millisecond"
+   },
+   "cumulative-layout-shift": {
+    "id": "cumulative-layout-shift",
+    "numericValue": 0.31,
+    "numericUnit": "unitless"
+   },
+   "network-requests": {
+    "id": "network-requests",
+    "title": "Network Requests",
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "table",
+     "items": [
+      {
+       "url": "https://acme.ae/",
+       "protocol": "h2",
+       "statusCode": 200,
+       "mimeType": "text/html",
+       "resourceSize": 50000,
+       "transferSize": 50000,
+       "resourceType": "Document"
+      },
+      {
+       "url": "https://acme.ae/hero.jpg",
+       "protocol": "h2",
+       "statusCode": 200,
+       "mimeType": "image/jpeg",
+       "resourceSize": 921600,
+       "transferSize": 921600,
+       "resourceType": "Image"
+      },
+      {
+       "url": "https://acme.ae/team.jpg",
+       "protocol": "h2",
+       "statusCode": 200,
+       "mimeType": "image/jpeg",
+       "resourceSize": 614400,
+       "transferSize": 614400,
+       "resourceType": "Image"
+      },
+      {
+       "url": "https://acme.ae/icon.png",
+       "protocol": "h2",
+       "statusCode": 200,
+       "mimeType": "image/jpeg",
+       "resourceSize": 12000,
+       "transferSize": 12000,
+       "resourceType": "Image"
+      },
+      {
+       "url": "https://acme.ae/app.js",
+       "protocol": "h2",
+       "statusCode": 200,
+       "mimeType": "text/html",
+       "resourceSize": 400000,
+       "transferSize": 400000,
+       "resourceType": "Script"
+      }
+     ]
+    }
+   },
+   "final-screenshot": {
+    "id": "final-screenshot",
+    "title": "Final Screenshot",
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "screenshot",
+     "timing": 3000,
+     "timestamp": 1,
+     "data": "data:image/jpeg;base64,/9j/4CBmaXJzdCBzY3JlZW4gbW9iaWxlAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/9k="
+    }
+   }
+  },
+  "mainDocumentUrl": "https://acme.ae/",
+  "finalDisplayedUrl": "https://acme.ae/",
+  "fullPageScreenshot": {
+   "screenshot": {
+    "width": 412,
+    "height": 2000,
+    "data": "data:image/webp;base64,UklGRm4CAABXRUJQIHdob2xlIHBhZ2UgbW9iaWxlAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+   },
+   "nodes": {}
+  }
+ }
+}

@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from app.config import (
     APP_NAME_PLACEHOLDER,
     ConfigError,
-    SEO_SEVERITIES,
+    FINDING_SEVERITIES,
     Region,
     Settings,
     load_email_providers,
@@ -114,7 +114,7 @@ def run_preflight(settings: Settings | None = None, data_dir: Path = DATA_DIR) -
         )
     free_email_domains = load_email_providers()
     texts = load_finding_texts()
-    if missing := [code for code in SEO_SEVERITIES if code not in texts]:
+    if missing := [code for code in FINDING_SEVERITIES if code not in texts]:
         raise ConfigError(
             f"Invalid config file finding_texts.yaml: no email_label and email_detail for "
             f"{', '.join(missing)}. Add an entry for each in app/config_files/finding_texts.yaml."

@@ -82,16 +82,22 @@ class FakeSite(PageFetcher):
         self.clock = clock
         self.takes = takes
         self.log = []  # (url, started, finished)
+        self.methods = []  # "GET" or "HEAD", one per entry of `log`
 
-    def fetch(self, url):
+    def fetch(self, url, method="GET"):
         started = self.clock()
         self.clock.now += self.takes
         self.log.append((url, started, self.clock()))
+        self.methods.append(method)
         answer = self.routes.get(url, page("Not found", 404))
         if isinstance(answer, Exception):
             raise answer
-        return FetchResult(url, answer.status, answer.content_type, answer.text, answer.headers,
+        text = "" if method == "HEAD" else answer.text
+        return FetchResult(url, answer.status, answer.content_type, text, answer.headers,
                            answer.redirect_to)
+
+    def head(self, url):
+        return self.fetch(url, "HEAD")
 
     @property
     def urls(self):

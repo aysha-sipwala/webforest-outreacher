@@ -101,7 +101,7 @@
 
 **Does:** writes tests for the ticket under test, choosing from this list:
 - **Crawling:** unreachable site / DNS failure / timeout; robots.txt disallow; 403/429/Cloudflare block; redirect chains; http-only site; page cap respected; TinyFish 429 → httpx fallback.
-- **Audits:** PageSpeed timeout → findings marked "not measured", not invented; Playwright failure → audit still completes; a check that throws doesn't stop the other checks; a clean site → zero high/medium findings.
+- **Audits:** PageSpeed timeout → findings marked "not measured", not invented; no PageSpeed screenshot → audit still completes; a check that throws doesn't stop the other checks; a clean site → zero high/medium findings.
 - **Contacts/emails:** names found on Impressum/About (English, German, French); obfuscated emails (`name [at] domain [dot] com`); false positives like `logo@2x.png`; no MX → discarded; catch-all domain; no person found → generic fallback; `Dr` greeting.
 - **Rendering:** every placeholder filled; an unfilled `{...}` blocks sending; HTML escaping (`<`, `&` in company names); plain-text part matches the HTML text.
 - **Sending:** cap reached → 429; gap too short → 429; same domain twice → blocked; suppressed email/domain → blocked; missing `confirm`; guess without `acknowledge_guess`; Swiss send without extra confirm; Gmail token expired; Gmail API error → nothing marked sent; Gmail succeeds but DB write fails → recovery log written.

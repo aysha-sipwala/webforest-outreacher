@@ -1,0 +1,14 @@
+{
+ "lighthouseResult": {
+  "runtimeError": {
+   "code": "NO_FCP",
+   "message": "The page did not paint any content."
+  },
+  "categories": {
+   "performance": {
+    "score": null
+   }
+  },
+  "audits": {}
+ }
+}

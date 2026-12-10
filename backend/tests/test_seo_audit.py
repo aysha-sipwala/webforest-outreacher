@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from app.config import (
+    FINDING_SEVERITIES,
     FINDING_TEXT_FIELDS,
     SEO_SEVERITIES,
     ConfigError,
@@ -1619,9 +1620,9 @@ def test_this_audit_never_makes_the_pagespeed_finding(audit):
 # --- the text file in config_files -------------------------------------------
 
 
-def test_every_seo_code_has_its_two_texts():
+def test_every_finding_code_has_its_two_texts():
     texts = load_finding_texts()
-    assert sorted(texts) == sorted(SEO_SEVERITIES)
+    assert sorted(texts) == sorted(FINDING_SEVERITIES)  # SEO and design
     for code, text in texts.items():
         assert 2 <= len(text.email_label.split()) <= 6, code
         assert ":" not in text.email_label, code
@@ -1732,7 +1733,7 @@ def test_the_placeholders_the_texts_may_use_are_exactly_what_the_checks_fill_in(
     assert sorted(passed) == sorted(SEO_SEVERITIES)
     for code, names in passed.items():
         assert sorted(names) == sorted(FINDING_TEXT_FIELDS.get(code, ())), code
-    assert set(FINDING_TEXT_FIELDS) <= set(SEO_SEVERITIES)
+    assert set(FINDING_TEXT_FIELDS) <= set(FINDING_SEVERITIES)
 
 
 def test_the_shipped_texts_only_use_values_their_code_provides():

@@ -1,0 +1,13 @@
+{
+ "lighthouseResult": {
+  "categories": {
+   "performance": {
+    "score": null
+   },
+   "seo": {
+    "score": 0.9
+   }
+  },
+  "audits": {}
+ }
+}

@@ -110,6 +110,51 @@ SEO_SEVERITIES = {
     "SEO_TITLE_TOO_BROAD": "medium",
     "SEO_PSI_SEO_SCORE": "medium",
 }
+# Design audit thresholds (spec Section 10). Every check reads its limit from here.
+DESIGN_SLOW_MIN_SCORE = 50  # a PageSpeed performance score below this is slow
+DESIGN_POOR_LCP_SECONDS = 4  # mobile Largest Contentful Paint above this is poor
+DESIGN_LAYOUT_SHIFT_MAX = 0.25  # a Cumulative Layout Shift above this is flagged
+DESIGN_HEAVY_IMAGE_BYTES = 500 * 1024  # an image larger than this (500 KB, as PageSpeed counts)
+DESIGN_COPYRIGHT_MAX_AGE_YEARS = 2  # a footer year this far (or more) behind this year is old
+DESIGN_COPYRIGHT_MIN_YEAR = 1990  # a number below this next to a (c) sign is not a year
+DESIGN_OLD_JQUERY_BELOW = 3  # jQuery with a lower major version is outdated
+DESIGN_LAYOUT_TABLES_MIN = 2  # this many layout tables on a page count as table layout
+# Link and image checks: HEAD requests only, one every second at most, so a cap keeps the
+# audit short. The crawl time budget applies to all of them together.
+DESIGN_LINK_CHECK_MAX_LINKS = 15
+DESIGN_LINK_CHECK_MAX_IMAGES = 15
+DESIGN_MAX_REDIRECTS = 5
+# Only these answers show a link or image is gone. Every other status (log-in pages, bot
+# blocks, a server that refuses HEAD, rate limits, 5xx errors that may pass) proves nothing.
+DESIGN_BROKEN_STATUSES = (404, 410)
+PAGESPEED_URL = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
+PAGESPEED_TIMEOUT_SECONDS = 60
+# The only free providers DESIGN_FREE_EMAIL_ON_SITE reports (spec Section 10), with the name
+# shown in the email. Not email_providers.yaml, which is for dedupe and suppression and also
+# holds internet providers' addresses (Section 15).
+DESIGN_FREE_EMAIL_PROVIDERS = {
+    "gmail.com": "Gmail", "yahoo.com": "Yahoo", "hotmail.com": "Hotmail",
+    "outlook.com": "Outlook", "rediffmail.com": "Rediffmail",
+}
+# Severity per design finding code (spec Section 10).
+DESIGN_SEVERITIES = {
+    "DESIGN_SLOW_MOBILE": "high",
+    "DESIGN_SLOW_DESKTOP": "medium",
+    "DESIGN_POOR_LCP": "high",
+    "DESIGN_LAYOUT_SHIFT": "medium",
+    "DESIGN_NO_VIEWPORT": "high",
+    "DESIGN_NO_HTTPS": "high",
+    "DESIGN_MIXED_CONTENT": "medium",
+    "DESIGN_OLD_COPYRIGHT": "low",
+    "DESIGN_BROKEN_LINKS": "medium",
+    "DESIGN_BROKEN_IMAGES": "medium",
+    "DESIGN_HEAVY_IMAGES": "medium",
+    "DESIGN_OUTDATED_TECH": "low",
+    "DESIGN_NO_FAVICON": "low",
+    "DESIGN_FREE_EMAIL_ON_SITE": "medium",
+}
+# Every finding code that has email texts.
+FINDING_SEVERITIES = SEO_SEVERITIES | DESIGN_SEVERITIES
 # The {name} values each finding code's texts may use. A code not listed here may use none.
 # The audit that makes the finding fills in exactly these (spec Section 14.1).
 FINDING_TEXT_FIELDS = {
@@ -123,6 +168,17 @@ FINDING_TEXT_FIELDS = {
     "SEO_META_KEYWORDS_STUFFED": ("count",),
     "SEO_TITLE_TOO_BROAD": ("title",),
     "SEO_PSI_SEO_SCORE": ("score",),
+    "DESIGN_SLOW_MOBILE": ("score",),
+    "DESIGN_SLOW_DESKTOP": ("score",),
+    "DESIGN_POOR_LCP": ("seconds",),
+    "DESIGN_LAYOUT_SHIFT": ("cls", "device"),
+    "DESIGN_MIXED_CONTENT": ("count",),
+    "DESIGN_OLD_COPYRIGHT": ("year",),
+    "DESIGN_BROKEN_LINKS": ("count",),
+    "DESIGN_BROKEN_IMAGES": ("count",),
+    "DESIGN_HEAVY_IMAGES": ("count", "limit_kb"),
+    "DESIGN_OUTDATED_TECH": ("what",),
+    "DESIGN_FREE_EMAIL_ON_SITE": ("provider",),
 }
 
 
@@ -255,10 +311,15 @@ class FindingText(_Strict):
 
     email_label: str
     email_detail: str
+    # Optional wording for a count of exactly 1 ("1 link leads to a missing page").
+    email_label_one: str | None = None
+    email_detail_one: str | None = None
 
-    @field_validator("email_label")
+    @field_validator("email_label", "email_label_one")
     @classmethod
-    def _short_label(cls, value: str) -> str:
+    def _short_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
         words = len(value.split())
         if not EMAIL_LABEL_MIN_WORDS <= words <= EMAIL_LABEL_MAX_WORDS:
             raise ValueError(
@@ -269,9 +330,11 @@ class FindingText(_Strict):
             raise ValueError("the label must not contain a colon")
         return value
 
-    @field_validator("email_detail")
+    @field_validator("email_detail", "email_detail_one")
     @classmethod
-    def _one_short_sentence(cls, value: str) -> str:
+    def _one_short_sentence(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
         words = len(value.split())
         if not 1 <= words <= EMAIL_DETAIL_MAX_WORDS:
             raise ValueError(f"the detail must be 1-{EMAIL_DETAIL_MAX_WORDS} words, not {words}")
@@ -289,8 +352,10 @@ class _FindingTextsFile(_Strict):
         """A {name} the audit does not fill in would reach an email as it is, or crash."""
         for code, text in self.findings.items():
             allowed = FINDING_TEXT_FIELDS.get(code, ())
-            for field in ("email_label", "email_detail"):
+            for field in ("email_label", "email_detail", "email_label_one", "email_detail_one"):
                 value = getattr(text, field)
+                if value is None:
+                    continue
                 for name in _TEXT_FIELD.findall(value):
                     if name not in allowed:
                         provides = ", ".join("{" + a + "}" for a in allowed) or "no values"

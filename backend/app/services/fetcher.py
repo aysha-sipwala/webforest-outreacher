@@ -64,6 +64,10 @@ class PageFetcher(ABC):
         """Fetch a text file such as robots.txt, whatever Content-Type it claims."""
         return self.fetch(url)
 
+    def head(self, url: str) -> FetchResult:
+        """A HEAD request: the status and headers only, no body. For checking a link or image."""
+        raise FetchError("unsupported", f"{self.name} cannot make HEAD requests")
+
     def close(self) -> None:
         pass
 
@@ -182,6 +186,10 @@ class HttpxFetcher(PageFetcher):
     def fetch_text(self, url: str) -> FetchResult:
         return self._get(url, any_type=True)
 
+    def head(self, url: str) -> FetchResult:
+        """HEAD, with every safeguard of `fetch`: no private address, redirects returned."""
+        return self._get(url, any_type=False, method="HEAD")
+
     def _refuse_private(self, url: httpx.URL) -> None:
         """A public name can point at this machine or its network: look before connecting."""
         host = url.raw_host.decode("ascii")
@@ -193,18 +201,20 @@ class HttpxFetcher(PageFetcher):
             if not is_public_address(address):
                 raise FetchError("local_address", f"{host} resolves to {address}")
 
-    def _get(self, url: str, *, any_type: bool) -> FetchResult:
+    def _get(self, url: str, *, any_type: bool, method: str = "GET") -> FetchResult:
         # httpx's timeout is per read; the deadline stops a server that drips bytes.
         deadline = self._clock() + PAGE_TIMEOUT_SECONDS
         try:
             self._refuse_private(httpx.URL(url))
-            with self._client.stream("GET", url) as response:
+            with self._client.stream(method, url) as response:
                 headers = {k.lower(): v for k, v in response.headers.items()}
                 content_type = headers.get("content-type", "").split(";")[0].strip().lower()
                 status = response.status_code
                 if status in (301, 302, 303, 307, 308) and headers.get("location"):
                     return FetchResult(url, status, redirect_to=headers["location"])
                 text = ""
+                if method == "HEAD":
+                    return FetchResult(url, status, content_type, "", headers)
                 if any_type or _is_text(content_type):
                     body = bytearray()
                     for chunk in response.iter_bytes():

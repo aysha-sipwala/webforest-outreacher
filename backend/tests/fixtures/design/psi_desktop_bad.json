@@ -1,0 +1,89 @@
+{
+ "id": "https://acme.ae/",
+ "loadingExperience": {},
+ "lighthouseResult": {
+  "requestedUrl": "https://acme.ae/",
+  "finalUrl": "https://acme.ae/",
+  "lighthouseVersion": "12.0.0",
+  "categories": {
+   "performance": {
+    "id": "performance",
+    "score": 0.41
+   },
+   "seo": {
+    "id": "seo",
+    "score": 0.9
+   }
+  },
+  "audits": {
+   "largest-contentful-paint": {
+    "id": "largest-contentful-paint",
+    "numericValue": 3100,
+    "numericUnit": "millisecond"
+   },
+   "cumulative-layout-shift": {
+    "id": "cumulative-layout-shift",
+    "numericValue": 0.02,
+    "numericUnit": "unitless"
+   },
+   "network-requests": {
+    "id": "network-requests",
+    "title": "Network Requests",
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "table",
+     "items": [
+      {
+       "url": "https://acme.ae/",
+       "protocol": "h2",
+       "statusCode": 200,
+       "mimeType": "text/html",
+       "resourceSize": 30000,
+       "transferSize": 30000,
+       "resourceType": "Document"
+      },
+      {
+       "url": "https://acme.ae/logo.png",
+       "protocol": "h2",
+       "statusCode": 200,
+       "mimeType": "image/jpeg",
+       "resourceSize": 20000,
+       "transferSize": 20000,
+       "resourceType": "Image"
+      },
+      {
+       "url": "https://acme.ae/app.js",
+       "protocol": "h2",
+       "statusCode": 200,
+       "mimeType": "text/html",
+       "resourceSize": 90000,
+       "transferSize": 90000,
+       "resourceType": "Script"
+      }
+     ]
+    }
+   },
+   "final-screenshot": {
+    "id": "final-screenshot",
+    "title": "Final Screenshot",
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "screenshot",
+     "timing": 3000,
+     "timestamp": 1,
+     "data": "data:image/jpeg;base64,/9j/4CBmaXJzdCBzY3JlZW4gZGVza3RvcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/Z"
+    }
+   }
+  },
+  "mainDocumentUrl": "https://acme.ae/",
+  "finalDisplayedUrl": "https://acme.ae/",
+  "fullPageScreenshot": {
+   "screenshot": {
+    "width": 412,
+    "height": 2000,
+    "data": "data:image/webp;base64,UklGRm8CAABXRUJQIHdob2xlIHBhZ2UgZGVza3RvcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   "nodes": {}
+  }
+ }
+}

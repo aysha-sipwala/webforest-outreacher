@@ -2,6 +2,8 @@
 #
 #   email_label   the short bold label of the bullet: 2-6 words, no colon.
 #   email_detail  one polite sentence, at most 15 words: the problem, then the fix or benefit.
+#   email_label_one, email_detail_one   optional: the same texts for a count of exactly 1
+#                 ("1 link leads..."). Same rules and the same {name} values.
 #
 # {name} is filled in with a measured value from the finding (for example {length}). It counts
 # as one word here. Quoted site text is cut short, so the sentence stays under 15 words.
@@ -19,7 +21,19 @@
 #   SEO_META_KEYWORDS_STUFFED {count}
 #   SEO_TITLE_TOO_BROAD       {title}
 #   SEO_PSI_SEO_SCORE         {score}
+#   DESIGN_SLOW_MOBILE        {score}
+#   DESIGN_SLOW_DESKTOP       {score}
+#   DESIGN_POOR_LCP           {seconds}
+#   DESIGN_LAYOUT_SHIFT       {cls} {device}
+#   DESIGN_MIXED_CONTENT      {count}
+#   DESIGN_OLD_COPYRIGHT      {year}
+#   DESIGN_BROKEN_LINKS       {count}
+#   DESIGN_BROKEN_IMAGES      {count}
+#   DESIGN_HEAVY_IMAGES       {count} {limit_kb}
+#   DESIGN_OUTDATED_TECH      {what}
+#   DESIGN_FREE_EMAIL_ON_SITE {provider}
 #   every other code          (none)
+# The real list is FINDING_TEXT_FIELDS in app/config.py, which is checked at startup.
 findings:
   SEO_MISSING_TITLE:
     email_label: 'Missing page title'
@@ -72,3 +86,51 @@ findings:
   SEO_PSI_SEO_SCORE:
     email_label: 'Low Google SEO score'
     email_detail: 'PageSpeed rates SEO at {score}/100; fixing the basics lifts rankings.'
+  DESIGN_SLOW_MOBILE:
+    email_label: 'Slow on mobile'
+    email_detail: 'Scores {score}/100 on mobile; a faster page keeps visitors.'
+  DESIGN_SLOW_DESKTOP:
+    email_label: 'Slow on desktop'
+    email_detail: 'Scores {score}/100 on desktop; faster loading keeps visitors.'
+  DESIGN_POOR_LCP:
+    email_label: 'Main content loads slowly'
+    email_detail: 'Main content takes {seconds}s to appear on mobile; aim for under 2.5s.'
+  DESIGN_LAYOUT_SHIFT:
+    email_label: 'Page jumps while loading'
+    email_detail: 'Layout shift is {cls} on {device}; a stable page feels more trustworthy.'
+  DESIGN_NO_VIEWPORT:
+    email_label: 'Not mobile friendly'
+    email_detail: 'Homepage has no viewport tag; most visitors browse on phones.'
+  DESIGN_NO_HTTPS:
+    email_label: 'No secure HTTPS'
+    email_detail: 'The site opens over insecure http; HTTPS builds visitor trust.'
+  DESIGN_MIXED_CONTENT:
+    email_label: 'Insecure files on pages'
+    email_detail: 'Secure pages load {count} files over http; browsers may flag them.'
+    email_detail_one: 'Secure pages load {count} file over http; browsers may flag it.'
+  DESIGN_OLD_COPYRIGHT:
+    email_label: 'Outdated copyright year'
+    email_detail: 'Footer says {year}; a current year signals an active business.'
+  DESIGN_BROKEN_LINKS:
+    email_label: 'Broken links found'
+    email_label_one: 'Broken link found'
+    email_detail: '{count} links lead to missing pages; fixing them helps visitors and SEO.'
+    email_detail_one: '{count} link leads to a missing page; fixing it helps visitors and SEO.'
+  DESIGN_BROKEN_IMAGES:
+    email_label: 'Broken images found'
+    email_label_one: 'Broken image found'
+    email_detail: '{count} images fail to load; fixing them improves trust and looks.'
+    email_detail_one: '{count} image fails to load; fixing it improves trust and looks.'
+  DESIGN_HEAVY_IMAGES:
+    email_label: 'Oversized images'
+    email_detail: '{count} images exceed {limit_kb} KB; compressing them speeds up loading.'
+    email_detail_one: '{count} image exceeds {limit_kb} KB; compressing it speeds up loading.'
+  DESIGN_OUTDATED_TECH:
+    email_label: 'Outdated website technology'
+    email_detail: 'Site relies on {what}, which is outdated; modern code loads faster.'
+  DESIGN_NO_FAVICON:
+    email_label: 'No site icon'
+    email_detail: 'No favicon was found; an icon helps visitors recognise the site in tabs.'
+  DESIGN_FREE_EMAIL_ON_SITE:
+    email_label: '{provider} address on a business site'
+    email_detail: 'A branded email would build trust.'

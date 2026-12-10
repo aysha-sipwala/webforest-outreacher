@@ -193,6 +193,25 @@ STARTUP_CASES = {
         {"change": lambda b: edit(b, "finding_texts.yaml", "{percent}%", "{percent%")},
         "SEO_MISSING_ALT email_detail has a stray brace",
     ),
+    "finding_texts_design_code_missing": (
+        {"change": lambda b: edit(
+            b, "finding_texts.yaml",
+            "  DESIGN_NO_HTTPS:" + chr(10) + "    email_label: 'No secure HTTPS'" + chr(10)
+            + "    email_detail: 'The site opens over insecure http; HTTPS builds visitor trust.'" + chr(10),
+            "",
+        )},
+        "DESIGN_NO_HTTPS",
+    ),
+    "finding_texts_design_unsupported_placeholder": (
+        {"change": lambda b: edit(
+            b, "finding_texts.yaml", "'The site opens over insecure http;", "'{count} pages open over insecure http;"
+        )},
+        "DESIGN_NO_HTTPS email_detail uses {count}, which DESIGN_NO_HTTPS does not provide",
+    ),
+    "finding_texts_design_misspelt_placeholder": (
+        {"change": lambda b: edit(b, "finding_texts.yaml", "{limit_kb} KB", "{limit} KB")},
+        "DESIGN_HEAVY_IMAGES email_detail uses {limit}",
+    ),
     "env_bad_number": ({"env": GOOD_ENV + "DAILY_SEND_CAP=forty\n"}, "daily_send_cap"),
     # Windows PowerShell 5.1's `>` and Out-File can write UTF-16.
     "env_saved_as_utf16": ({"env": GOOD_ENV.encode("utf-16")}, ".env"),
